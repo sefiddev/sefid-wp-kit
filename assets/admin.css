@@ -1,0 +1,44 @@
+/* Sefid WP Kit: the settings screen (enqueued on that screen only, sefid_admin_assets). */
+/* Sefid's look, inside the WordPress admin: calm, roomy, one decision per line. */
+.sefid-wrap { max-width: 720px; }
+.sefid-title { font-size: 26px; font-weight: 700; margin: 18px 0 4px; }
+.sefid-sub { font-size: 14px; color: #50575e; margin: 0 0 20px; max-width: 60ch; line-height: 1.7; }
+.sefid-card { background: #fff; border: 1px solid #e3e5e8; border-radius: 14px; padding: 20px 22px; margin: 0 0 16px; }
+.sefid-card h2 { font-size: 15px; font-weight: 700; margin: 0 0 4px; }
+.sefid-help { font-size: 13px; color: #646970; margin: 0 0 16px; line-height: 1.7; }
+.sefid-muted { color: #50575e; font-size: 13px; line-height: 1.8; margin: 8px 0 0; }
+.sefid-warn { color: #8a6100; }
+.sefid-status { display: flex; align-items: center; gap: 8px; font-size: 15px; }
+.sefid-dot { width: 10px; height: 10px; border-radius: 50%; flex: 0 0 auto; }
+.sefid-dot-ok { background: #14804a; }
+.sefid-dot-bad { background: #b32d2e; }
+.sefid-dot-todo { background: #dba617; }
+.sefid-ok { border-color: #b6e0c8; }
+.sefid-bad { border-color: #f0c2c2; }
+.sefid-todo { border-color: #f5e3b3; }
+.sefid-field { display: block; margin: 0 0 16px; }
+.sefid-field > span { display: block; font-size: 13px; font-weight: 600; margin: 0 0 6px; }
+.sefid-field input { width: 100%; max-width: 460px; height: 42px; border-radius: 10px;
+    border: 1px solid #cdd2d7; padding: 0 12px; font-size: 14px; }
+.sefid-field input:focus { border-color: #2271b1; box-shadow: 0 0 0 3px rgba(34,113,177,.12); outline: none; }
+.sefid-field em { display: block; font-style: normal; font-size: 12px; color: #646970; margin: 6px 0 0; }
+.sefid-row { border-top: 1px solid #f0f0f1; padding: 14px 0; }
+.sefid-row:first-of-type { border-top: 0; padding-top: 4px; }
+.sefid-switch { display: flex; align-items: flex-start; gap: 12px; cursor: pointer; }
+.sefid-switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+.sefid-switch-track { width: 42px; height: 24px; border-radius: 999px; background: #d3d5d8;
+    flex: 0 0 auto; margin-top: 2px; position: relative; transition: background .18s ease; }
+.sefid-switch-dot { position: absolute; top: 3px; inset-inline-start: 3px; width: 18px; height: 18px;
+    border-radius: 50%; background: #fff; transition: transform .18s ease; }
+.sefid-switch input:checked + .sefid-switch-track { background: #14804a; }
+.sefid-switch input:checked + .sefid-switch-track .sefid-switch-dot { transform: translateX(18px); }
+body.rtl .sefid-switch input:checked + .sefid-switch-track .sefid-switch-dot { transform: translateX(-18px); }
+.sefid-switch input:focus-visible + .sefid-switch-track { box-shadow: 0 0 0 3px rgba(34,113,177,.35); }
+.sefid-row-text strong { display: block; font-size: 14px; font-weight: 600; }
+.sefid-row-text em { display: block; font-style: normal; font-size: 13px; color: #646970;
+    margin-top: 3px; line-height: 1.6; }
+.sefid-details summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+.sefid-details[open] summary { margin-bottom: 14px; }
+.sefid-code { display: block; background: #f6f7f7; border: 1px solid #e3e5e8; border-radius: 8px;
+    padding: 10px 12px; font-size: 12px; overflow-x: auto; }
+.sefid-save.button { height: 42px; padding: 0 26px; border-radius: 10px; font-size: 14px; }

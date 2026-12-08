@@ -54,8 +54,8 @@ msgstr "دستیار هوش مصنوعی سفید برای ووکامرس — چ
 msgid "Sefid"
 msgstr "سفید"
 
-msgid "Your server could not reach Sefid. This is not about your keys — it usually means your host blocks outgoing connections. Ask your host to allow outbound HTTPS to sefid.dev."
-msgstr "سرور سایتت نتوانست به سفید وصل شود. این مشکل از کلیدها نیست؛ معمولا یعنی هاست، ارتباط خروجی را بسته است. از پشتیبانی هاست بخواه ارتباط خروجی HTTPS به sefid.dev را باز کند."
+msgid "Your server could not reach Sefid. This is not about your keys — it usually means your host blocks outgoing connections. Ask your host to allow outbound HTTPS to sefid.dev and eu.sefid.dev."
+msgstr "سرور سایتت نتوانست به سفید وصل شود. این مشکل از کلیدها نیست؛ معمولا یعنی هاست، ارتباط خروجی را بسته است. از پشتیبانی هاست بخواه ارتباط خروجی HTTPS به sefid.dev و eu.sefid.dev را باز کند."
 
 msgid "Those keys were not accepted. Download the build for this site again from your Sefid panel."
 msgstr "این کلیدها پذیرفته نشد. نسخه‌ی مخصوص همین سایت را دوباره از پنل سفید دانلود کن."
@@ -190,3 +190,9 @@ msgstr "آدرس صورت‌حساب"
 
 msgid "Address from the chat"
 msgstr "آدرس ثبت‌شده در چت"
+
+msgid "Sefid Iran"
+msgstr "سفید ایران"
+
+msgid "Sefid Europe"
+msgstr "سفید اروپا"

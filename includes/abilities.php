@@ -142,6 +142,7 @@ function sefid_ability_allowed($name) {
 
 if (function_exists('wp_register_ability')) {
     add_action('wp_abilities_api_categories_init', function () {
+        if (!function_exists('wp_register_ability_category')) return;
         wp_register_ability_category('sefid-store', array(
             'label' => __('Sefid store', 'sefid-kit'),
             'description' => __('The shop\'s catalogue and a customer\'s own orders, cart and addresses.', 'sefid-kit'),

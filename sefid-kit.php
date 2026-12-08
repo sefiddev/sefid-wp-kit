@@ -1,9 +1,9 @@
 <?php
 /**
- * Plugin Name: Sefid WP Kit
- * Plugin URI: https://sefid.dev
+ * Plugin Name: Sefid Kit
+ * Plugin URI: https://github.com/sefiddev/sefid-wp-kit
  * Description: Add the Sefid AI assistant to your site: an on-page chat widget, product sync for in-chat search, and order tracking for WooCommerce stores.
- * Version: 3.3.0
+ * Version: 3.5.0
  * Requires at least: 5.8
  * Requires PHP: 7.4
  * Author: sefid.dev
@@ -29,6 +29,10 @@ if (file_exists(__DIR__ . '/sefid-config.php')) {
 }
 // every Sefid API is offered on api.sefid.dev (3.2.1); a build from the panel bakes the same in sefid-config.php
 if (!defined('SEFID_DEFAULT_API_BASE'))    define('SEFID_DEFAULT_API_BASE', 'https://api.sefid.dev');
+// Sefid's two regions (2026-12-05): Iran and Europe. The same keys never work in both, so the one that knows them is
+// the one this site talks to; the owner only pastes the keys (sefid_find_region below).
+define('SEFID_API_IRAN', 'https://api.sefid.dev');
+define('SEFID_API_EU', 'https://eu.sefid.dev');
 if (!defined('SEFID_DEFAULT_PUBLIC_KEY'))  define('SEFID_DEFAULT_PUBLIC_KEY', '');
 if (!defined('SEFID_DEFAULT_SECRET_KEY'))  define('SEFID_DEFAULT_SECRET_KEY', '');
 if (!defined('SEFID_DEFAULT_WIDGET_ID'))   define('SEFID_DEFAULT_WIDGET_ID', '');
@@ -36,6 +40,8 @@ if (!defined('SEFID_DEFAULT_LOCK_DOMAIN')) define('SEFID_DEFAULT_LOCK_DOMAIN', '
 
 // The live store (products, the customer's orders, cart, addresses, checkout), asked by Sefid with a signature.
 require_once __DIR__ . '/includes/store.php';
+// Open Action (3.5.0): how Sefid reaches the store ops above, post-quantum first (includes/open-action.php)
+require_once __DIR__ . '/includes/open-action.php';
 // The abilities (WordPress 6.9+): on for every site since 3.3.0 (2026-11-13), after a real WordPress 7.1.3 registered
 // all ten, served them over REST and refused a visitor and a signed-out customer as it should. A site that does not
 // want them writes `define('SEFID_ABILITIES', false);` in wp-config.php. On WordPress before 6.9 nothing happens.
@@ -61,7 +67,7 @@ define('SEFID_CONN_T', 'sefid_conn_cache');    // connection check result
 define('SEFID_CONN_ERR_T', 'sefid_conn_err');  // last failure reason
 define('SEFID_UPDATE_T', 'sefid_update_info'); // latest-version cache
 
-define('SEFID_VERSION', '3.3.0');
+define('SEFID_VERSION', '3.5.0');
 
 /* ── Settings ─────────────────────────────────────────────────────────── */
 
@@ -77,8 +83,9 @@ function sefid_defaults() {
         // 'sync' keeps the public product data in Sefid (recommended); 'live' lets Sefid ask this shop on each search
         'product_source' => 'sync',
         'order_tracking' => '0',
-        'notify_enabled' => '1',
-        'notify_notes'   => '1',
+        // customer notices share a customer identifier and the notice text with Sefid: off until the owner turns them on
+        'notify_enabled' => '0',
+        'notify_notes'   => '0',
         // Sync state lives here too, so the plugin owns exactly one row.
         'sync_page'      => 0,     // 0 = no catalogue sync in progress
         'initial_done'   => '0',
@@ -171,6 +178,16 @@ function sefid_send($method, $path, $array_body = null, $blocking = false) {
     if (!sefid_is_configured()) return false;
     if (!$blocking && get_transient(SEFID_OFFLINE_T)) return false;
 
+    // 3.5.0 (Sefid decision 0237): every call to Sefid goes over Open Action, post-quantum first; same paths and bodies
+    if (function_exists('sefid_oa_tell')) {
+        $res = sefid_oa_tell($method, $path, $array_body);
+        if ($blocking) {
+            if (is_wp_error($res)) set_transient(SEFID_OFFLINE_T, 1, 5 * MINUTE_IN_SECONDS);
+            else delete_transient(SEFID_OFFLINE_T);
+        }
+        return $res;
+    }
+
     $base   = rtrim(sefid_opt('api_base'), '/');
     $public = sefid_opt('public_key');
     $body   = ($array_body === null) ? '' : wp_json_encode($array_body);
@@ -203,6 +220,58 @@ function sefid_send($method, $path, $array_body = null, $blocking = false) {
         }
     }
     return $res;
+}
+
+/**
+ * Which region knows these keys: the address tried first is the one already set (a build from a Sefid panel has its
+ * own), then the other. A signed «verify» that is answered 2xx is a match; a refusal (401/403) means «not this one».
+ * Returns the address, or '' when neither accepted them (the address then stays as it was).
+ */
+function sefid_find_region($public, $secret, $first) {
+    $first = rtrim((string) $first, '/');
+    $bases = array_values(array_unique(array_filter(array($first, SEFID_API_IRAN, SEFID_API_EU))));
+    // 3.5.0 (Sefid decision 0237): «verify» over Open Action to each region's own document; a «done» is the region
+    if (function_exists('sefid_oa_client')) {
+        foreach ($bases as $base) {
+            $doc = rtrim($base, '/') === rtrim(SEFID_API_EU, '/') ? 'https://eu.sefid.dev/api/v2/open-action/agent.json' : 'https://sefid.dev/api/v2/open-action/agent.json';
+            try {
+                $r = sefid_oa_client()->call((string) apply_filters('sefid_oa_sefid_doc', $doc), 'verify', array('from' => 'wp-kit'));
+                if (isset($r['structuredContent']['status']) && $r['structuredContent']['status'] === 'done') return $base;
+            } catch (Throwable $e) {
+                continue;
+            }
+        }
+        return '';
+    }
+    foreach ($bases as $base) {
+        $path  = '/api/ingest/verify';
+        $body  = wp_json_encode(array('from' => 'wp-kit'));
+        $ts    = (string) round(microtime(true) * 1000);
+        $nonce = wp_generate_uuid4();
+        $canonical = "POST\n" . $path . "\n" . $ts . "\n" . $nonce . "\n" . hash('sha256', $body);
+        $res = wp_remote_post($base . $path, array(
+            'timeout'     => 6,
+            'redirection' => 0,
+            'sslverify'   => true,
+            'headers'     => array(
+                'Content-Type'      => 'application/json',
+                'X-Sefid-Key'       => $public,
+                'X-Sefid-Timestamp' => $ts,
+                'X-Sefid-Nonce'     => $nonce,
+                'X-Sefid-Signature' => hash_hmac('sha256', $canonical, $secret),
+            ),
+            'body'        => $body,
+        ));
+        if (is_wp_error($res)) continue;
+        $code = (int) wp_remote_retrieve_response_code($res);
+        if ($code >= 200 && $code < 300) return $base;
+    }
+    return '';
+}
+
+/** The region a Sefid address belongs to, in words for the settings screen. */
+function sefid_region_name($base) {
+    return (rtrim((string) $base, '/') === SEFID_API_EU) ? __('Sefid Europe', 'sefid-kit') : __('Sefid Iran', 'sefid-kit');
 }
 
 /** True when the call clearly did not reach Sefid. */
@@ -254,30 +323,37 @@ function sefid_identity_for($user) {
     ));
 }
 
-/** One async script tag, the signed-in visitor's 10-minute proof, and where the widget asks for a fresh one. */
+/**
+ * The widget: one async script, enqueued the WordPress way (WordPress.org review, 2026-12-05: no hand-printed <script>
+ * tags), in the footer; before it, the signed-in visitor's 10-minute proof and where the widget asks for a fresh one.
+ */
 function sefid_inject_widget() {
     if (sefid_opt('widget_enabled') !== '1' || !sefid_is_configured()) return;
-    $public = sefid_opt('public_key');
-    $base   = rtrim(sefid_opt('api_base'), '/');
+    $base = rtrim(sefid_opt('api_base'), '/');
+    $args = version_compare(get_bloginfo('version'), '6.3', '>=') ? array('in_footer' => true, 'strategy' => 'async') : true;
+    wp_enqueue_script('sefid-widget', esc_url_raw($base . '/api/widget/loader.js'), array(), null, $args);
 
+    $js = '';
     if (is_user_logged_in()) {
         $token = sefid_identity_for(wp_get_current_user());
-        if ($token) {
-            echo '<script>window.__SEFID_IDENTITY__=' . wp_json_encode($token) . ';</script>' . "\n";
-        }
+        if ($token) $js .= 'window.__SEFID_IDENTITY__=' . wp_json_encode($token) . ';';
     }
     // the shop owns sign-in: the widget asks this address (same origin, WordPress's own cookie and REST nonce)
-    echo '<script>window.__SEFID_IDENTITY_URL__=' . wp_json_encode(esc_url_raw(rest_url('sefid/v1/identity'))) . ';window.__SEFID_IDENTITY_NONCE__=' . wp_json_encode(wp_create_nonce('wp_rest')) . ';window.__SEFID_LOGIN_URL__=' . wp_json_encode(esc_url_raw(function_exists('wc_get_page_permalink') ? wc_get_page_permalink('myaccount') : wp_login_url())) . ';</script>' . "\n";
-
-    $embed_id = sefid_opt('widget_id');
-    if (!$embed_id) $embed_id = $public;
-    printf(
-        '<script src="%s/api/widget/loader.js" data-sefid-id="%s" async></script>' . "\n",
-        esc_url($base),
-        esc_attr($embed_id)
-    );
+    $js .= 'window.__SEFID_IDENTITY_URL__=' . wp_json_encode(esc_url_raw(rest_url('sefid/v1/identity')))
+        . ';window.__SEFID_IDENTITY_NONCE__=' . wp_json_encode(wp_create_nonce('wp_rest'))
+        . ';window.__SEFID_LOGIN_URL__=' . wp_json_encode(esc_url_raw(function_exists('wc_get_page_permalink') ? wc_get_page_permalink('myaccount') : wp_login_url())) . ';';
+    wp_add_inline_script('sefid-widget', $js, 'before');
 }
-add_action('wp_footer', 'sefid_inject_widget', 20);
+add_action('wp_enqueue_scripts', 'sefid_inject_widget');
+
+/** The widget's script tag carries which agent it is (data-sefid-id), as the loader reads it. */
+function sefid_widget_tag($tag, $handle) {
+    if ($handle !== 'sefid-widget') return $tag;
+    $embed_id = sefid_opt('widget_id');
+    if (!$embed_id) $embed_id = sefid_opt('public_key');
+    return str_replace(' src=', ' data-sefid-id="' . esc_attr($embed_id) . '" src=', $tag);
+}
+add_filter('script_loader_tag', 'sefid_widget_tag', 10, 2);
 
 /* ── Notices shown inside the widget ──────────────────────────────────── */
 
@@ -290,10 +366,11 @@ add_action('wp_footer', 'sefid_inject_widget', 20);
 function sefid_notify_js($notice) {
     $json = wp_json_encode($notice);
     if (!$json) return;
-    echo '<script>(function(n){'
+    // after the widget's own script, through WordPress's loader (both are printed in the footer)
+    wp_add_inline_script('sefid-widget', '(function(n){'
         . 'if(window.SefidNotify){window.SefidNotify(n);}'
         . 'else{window.SefidNotifyQueue=window.SefidNotifyQueue||[];window.SefidNotifyQueue.push(n);}'
-        . '})(' . $json . ');</script>' . "\n";
+        . '})(' . $json . ');', 'after');
 }
 
 /** Thank-you page: tell the customer where the order stands, inside the chat. */
@@ -781,22 +858,33 @@ function sefid_norm_fa($s) {
     return trim(preg_replace('/\s+/u', ' ', $s));
 }
 
-/** Verify an inbound request from Sefid, using the same canonical scheme as outbound. */
-function sefid_rest_verify_sig($request) {
+/**
+ * One signed call from Sefid: the key when the route needs it, the five-minute window, the signature over $path, and
+ * only then its nonce, used once. A replayed request is refused, and a caller without the secret writes nothing.
+ */
+function sefid_verify_signed($request, $path, $key_required = true) {
     $secret = sefid_opt('secret_key');
     $public = sefid_opt('public_key');
-    if (!$secret || !$public) return false;
-    $key = $request->get_header('x-sefid-key');
-    if (!$key || !hash_equals($public, (string) $key)) return false;
+    if (!$secret) return false;
+    $key = (string) $request->get_header('x-sefid-key');
+    if ($key_required && (!$public || !$key || !hash_equals($public, $key))) return false;
+    if (!$key_required && $public && $key && !hash_equals($public, $key)) return false; // if present, it must match
     $ts    = (string) $request->get_header('x-sefid-timestamp');
     $nonce = (string) $request->get_header('x-sefid-nonce');
     $sig   = (string) $request->get_header('x-sefid-signature');
     if (!$ts || !$nonce || !$sig) return false;
     if (abs(round(microtime(true) * 1000) - intval($ts)) > 5 * 60 * 1000) return false; // +/- 5 minutes
-    $body     = $request->get_body();
-    $path     = '/wp-json/sefid/v1/shipping/quote';
-    $expected = sefid_sign_request('POST', $path, $ts, $nonce, $body === null ? '' : $body);
-    return hash_equals($expected, $sig);
+    $body = $request->get_body();
+    if (!hash_equals(sefid_sign_request('POST', $path, $ts, $nonce, $body === null ? '' : $body), $sig)) return false;
+    $seen = 'sefid_nonce_' . md5($nonce);
+    if (get_transient($seen)) return false;
+    set_transient($seen, 1, 6 * MINUTE_IN_SECONDS);
+    return true;
+}
+
+/** Verify an inbound request from Sefid, using the same canonical scheme as outbound. */
+function sefid_rest_verify_sig($request) {
+    return sefid_verify_signed($request, '/wp-json/sefid/v1/shipping/quote', true);
 }
 
 /**
@@ -906,19 +994,7 @@ add_action('rest_api_init', function () {
 
 /** Same signature check, different path. */
 function sefid_rest_verify_sig_orders($request) {
-    $secret = sefid_opt('secret_key');
-    if (!$secret) return false;
-    $public = sefid_opt('public_key');
-    $key    = (string) $request->get_header('x-sefid-key');
-    if ($public && $key && !hash_equals($public, $key)) return false; // if present, it must match
-    $ts    = (string) $request->get_header('x-sefid-timestamp');
-    $nonce = (string) $request->get_header('x-sefid-nonce');
-    $sig   = (string) $request->get_header('x-sefid-signature');
-    if (!$ts || !$nonce || !$sig) return false;
-    if (abs(round(microtime(true) * 1000) - intval($ts)) > 5 * 60 * 1000) return false; // +/- 5 minutes
-    $body     = $request->get_body();
-    $expected = sefid_sign_request('POST', '/wp-json/sefid/v1/orders/create', $ts, $nonce, $body === null ? '' : $body);
-    return hash_equals($expected, $sig);
+    return sefid_verify_signed($request, '/wp-json/sefid/v1/orders/create', false);
 }
 
 /** Create the order and return its official payment link. */
@@ -1094,16 +1170,7 @@ function sefid_rest_identity($request) {
 
 /** Same signature check as orders/create, for orders/mine. */
 function sefid_rest_verify_sig_mine($request) {
-    $secret = sefid_opt('secret_key');
-    if (!$secret) return false;
-    $ts    = (string) $request->get_header('x-sefid-timestamp');
-    $nonce = (string) $request->get_header('x-sefid-nonce');
-    $sig   = (string) $request->get_header('x-sefid-signature');
-    if (!$ts || !$nonce || !$sig) return false;
-    if (abs(round(microtime(true) * 1000) - intval($ts)) > 5 * 60 * 1000) return false;
-    $body     = $request->get_body();
-    $expected = sefid_sign_request('POST', '/wp-json/sefid/v1/orders/mine', $ts, $nonce, $body === null ? '' : $body);
-    return hash_equals($expected, $sig);
+    return sefid_verify_signed($request, '/wp-json/sefid/v1/orders/mine', false);
 }
 
 /** Tracking fields shipping and tracking plugins add to an order: read only, never the owner's notes. */
@@ -1215,73 +1282,13 @@ function sefid_menu_icon() {
     return 'data:image/svg+xml;base64,' . base64_encode($svg);
 }
 
-/* ── Self-hosted updates ──────────────────────────────────────────────── */
-
-/** Latest version info, cached for hours; only fetched when WordPress checks. */
-function sefid_update_info() {
-    $cached = get_transient(SEFID_UPDATE_T);
-    if ($cached !== false) return ($cached === 'none') ? null : $cached;
-    $base = rtrim(sefid_opt('api_base'), '/');
-    if (!$base) return null;
-    $res = wp_remote_get($base . '/api/plugin/wp/info', array('timeout' => 5, 'sslverify' => true));
-    if (is_wp_error($res) || (int) wp_remote_retrieve_response_code($res) !== 200) {
-        set_transient(SEFID_UPDATE_T, 'none', 2 * HOUR_IN_SECONDS);
-        return null;
-    }
-    $info = json_decode(wp_remote_retrieve_body($res), true);
-    if (!is_array($info) || empty($info['version'])) {
-        set_transient(SEFID_UPDATE_T, 'none', 2 * HOUR_IN_SECONDS);
-        return null;
-    }
-    set_transient(SEFID_UPDATE_T, $info, 6 * HOUR_IN_SECONDS);
-    return $info;
+/* ── Updates ──────────────────────────────────────────────────────────
+   A copy from WordPress.org is updated by WordPress.org, as every plugin there. A copy downloaded from a Sefid panel
+   (with its keys baked in) is updated from Sefid: that code lives in includes/updater.php, which only the panel's
+   build carries (the WordPress.org build leaves it out, guideline 8). */
+if (file_exists(__DIR__ . '/includes/updater.php')) {
+    require_once __DIR__ . '/includes/updater.php';
 }
-
-/** Offer the new version on the Plugins screen. */
-function sefid_check_update($transient) {
-    if (!is_object($transient) || empty($transient->checked)) return $transient;
-    $info = sefid_update_info();
-    if (!$info) return $transient;
-    $file = plugin_basename(__FILE__);
-    $cur = isset($transient->checked[$file]) ? $transient->checked[$file] : SEFID_VERSION;
-    if (version_compare($info['version'], $cur, '>')) {
-        $transient->response[$file] = (object) array(
-            'slug'         => 'sefid-kit',
-            'plugin'       => $file,
-            'new_version'  => $info['version'],
-            'package'      => isset($info['download_url']) ? $info['download_url'] : '',
-            'url'          => isset($info['homepage']) ? $info['homepage'] : 'https://sefid.dev',
-            'tested'       => isset($info['tested']) ? $info['tested'] : '',
-            'requires_php' => isset($info['requires_php']) ? $info['requires_php'] : '',
-        );
-    } else {
-        $transient->no_update[$file] = (object) array(
-            'slug' => 'sefid-kit', 'plugin' => $file, 'new_version' => $cur, 'package' => '', 'url' => 'https://sefid.dev',
-        );
-    }
-    return $transient;
-}
-add_filter('pre_set_site_transient_update_plugins', 'sefid_check_update');
-
-/** Details for the "View details" popup. */
-function sefid_plugins_api($result, $action, $args) {
-    if ($action !== 'plugin_information' || empty($args->slug) || $args->slug !== 'sefid-kit') return $result;
-    $info = sefid_update_info();
-    if (!$info) return $result;
-    return (object) array(
-        'name'          => isset($info['name']) ? $info['name'] : 'Sefid WP Kit',
-        'slug'          => 'sefid-kit',
-        'version'       => $info['version'],
-        'author'        => isset($info['author']) ? $info['author'] : 'sefid.dev',
-        'homepage'      => isset($info['homepage']) ? $info['homepage'] : 'https://sefid.dev',
-        'requires'      => isset($info['requires']) ? $info['requires'] : '',
-        'tested'        => isset($info['tested']) ? $info['tested'] : '',
-        'requires_php'  => isset($info['requires_php']) ? $info['requires_php'] : '',
-        'download_link' => isset($info['download_url']) ? $info['download_url'] : '',
-        'sections'      => array('description' => __('The Sefid AI assistant for WooCommerce — chat, product sync and order tracking.', 'sefid-kit')),
-    );
-}
-add_filter('plugins_api', 'sefid_plugins_api', 20, 3);
 
 /* ── Settings screen ──────────────────────────────────────────────────── */
 
@@ -1289,6 +1296,13 @@ function sefid_admin_menu() {
     add_menu_page('Sefid', __('Sefid', 'sefid-kit'), 'manage_options', 'sefid-kit', 'sefid_settings_page', sefid_menu_icon(), 58);
 }
 add_action('admin_menu', 'sefid_admin_menu');
+
+/** The settings screen's look, on that screen only. */
+function sefid_admin_assets($hook) {
+    if ($hook !== 'toplevel_page_sefid-kit') return;
+    wp_enqueue_style('sefid-kit-admin', plugins_url('assets/admin.css', __FILE__), array(), SEFID_VERSION);
+}
+add_action('admin_enqueue_scripts', 'sefid_admin_assets');
 
 function sefid_register_settings() {
     // Non-autoloaded: the row holds the secret and must not sit in alloptions.
@@ -1317,9 +1331,15 @@ add_action('init', 'sefid_load_textdomain');
 function sefid_sanitize_options($input) {
     $out = sefid_opts();
     $before = isset($out['product_source']) ? $out['product_source'] : 'sync';
+    $old_keys = $out['public_key'] . '|' . $out['secret_key'];
     $out['public_key'] = isset($input['public_key']) ? sanitize_text_field($input['public_key']) : '';
     $out['secret_key'] = isset($input['secret_key']) ? sanitize_text_field($input['secret_key']) : '';
     if (empty($out['api_base'])) $out['api_base'] = SEFID_DEFAULT_API_BASE;
+    // new keys: find the region that knows them (Iran or Europe), so the owner never picks one
+    if ($out['public_key'] && $out['secret_key'] && $old_keys !== $out['public_key'] . '|' . $out['secret_key']) {
+        $found = sefid_find_region($out['public_key'], $out['secret_key'], $out['api_base']);
+        if ($found) $out['api_base'] = $found;
+    }
     foreach (array('widget_enabled', 'notify_enabled', 'notify_notes') as $flag) {
         $out[$flag] = (isset($input[$flag]) && $input[$flag] === '1') ? '1' : '0';
     }
@@ -1342,7 +1362,7 @@ function sefid_sanitize_options($input) {
 function sefid_connection_problem() {
     $err = get_transient(SEFID_CONN_ERR_T);
     if (is_string($err) && strpos($err, 'network:') === 0) {
-        return __('Your server could not reach Sefid. This is not about your keys — it usually means your host blocks outgoing connections. Ask your host to allow outbound HTTPS to sefid.dev.', 'sefid-kit');
+        return __('Your server could not reach Sefid. This is not about your keys — it usually means your host blocks outgoing connections. Ask your host to allow outbound HTTPS to sefid.dev and eu.sefid.dev.', 'sefid-kit');
     }
     if (is_string($err) && (strpos($err, 'http:401') === 0 || strpos($err, 'http:403') === 0)) {
         return __('Those keys were not accepted. Download the build for this site again from your Sefid panel.', 'sefid-kit');
@@ -1362,19 +1382,19 @@ function sefid_feature_on($key) {
 /** Where products come from: two choices, the recommended one first, the live one with its cost said plainly. */
 function sefid_source_rows($o) {
     $cur = isset($o['product_source']) && $o['product_source'] === 'live' ? 'live' : 'sync';
-    $name = esc_attr(SEFID_OPT) . '[product_source]';
+    $name = SEFID_OPT . '[product_source]';
     ?>
     <fieldset class="sefid-row sefid-source">
         <legend><strong><?php echo esc_html__('Where the assistant reads your products from', 'sefid-kit'); ?></strong></legend>
         <label class="sefid-choice">
-            <input type="radio" name="<?php echo $name; ?>" value="sync" <?php checked($cur, 'sync'); ?> />
+            <input type="radio" name="<?php echo esc_attr($name); ?>" value="sync" <?php checked($cur, 'sync'); ?> />
             <span class="sefid-row-text">
                 <strong><?php echo esc_html__('Synced with Sefid (recommended)', 'sefid-kit'); ?></strong>
                 <em><?php echo esc_html__('Only the public product data (name, price, stock, photo) is kept in Sefid, and every change you make here reaches Sefid at once. Chat answers are fast.', 'sefid-kit'); ?></em>
             </span>
         </label>
         <label class="sefid-choice">
-            <input type="radio" name="<?php echo $name; ?>" value="live" <?php checked($cur, 'live'); ?> />
+            <input type="radio" name="<?php echo esc_attr($name); ?>" value="live" <?php checked($cur, 'live'); ?> />
             <span class="sefid-row-text">
                 <strong><?php echo esc_html__('Asked live from this site', 'sefid-kit'); ?></strong>
                 <em><?php echo esc_html__('No product is kept in Sefid; each time a customer looks for one, Sefid asks this site. Chat answers then depend on how fast your site responds, and may take 5 to 10 seconds longer.', 'sefid-kit'); ?></em>
@@ -1428,6 +1448,8 @@ function sefid_settings_page() {
                 <div class="sefid-status">
                     <span class="sefid-dot sefid-dot-ok" aria-hidden="true"></span>
                     <strong><?php echo esc_html__('Connected', 'sefid-kit'); ?></strong>
+                    <?php /* the region found from the keys (Iran or Europe), so the owner sees where the chat is answered */ ?>
+                    <span class="sefid-muted"><?php echo esc_html(sefid_region_name(sefid_opt('api_base'))); ?></span>
                     <?php if (!empty($conn['site']['name'])) : ?>
                         <span class="sefid-muted">— <?php echo esc_html($conn['site']['name']); ?></span>
                     <?php endif; ?>
@@ -1523,51 +1545,6 @@ function sefid_settings_page() {
         </details>
     </div>
 
-    <style>
-        /* Sefid's look, inside the WordPress admin: calm, roomy, one decision per line. */
-        .sefid-wrap { max-width: 720px; }
-        .sefid-title { font-size: 26px; font-weight: 700; margin: 18px 0 4px; }
-        .sefid-sub { font-size: 14px; color: #50575e; margin: 0 0 20px; max-width: 60ch; line-height: 1.7; }
-        .sefid-card { background: #fff; border: 1px solid #e3e5e8; border-radius: 14px; padding: 20px 22px; margin: 0 0 16px; }
-        .sefid-card h2 { font-size: 15px; font-weight: 700; margin: 0 0 4px; }
-        .sefid-help { font-size: 13px; color: #646970; margin: 0 0 16px; line-height: 1.7; }
-        .sefid-muted { color: #50575e; font-size: 13px; line-height: 1.8; margin: 8px 0 0; }
-        .sefid-warn { color: #8a6100; }
-        .sefid-status { display: flex; align-items: center; gap: 8px; font-size: 15px; }
-        .sefid-dot { width: 10px; height: 10px; border-radius: 50%; flex: 0 0 auto; }
-        .sefid-dot-ok { background: #14804a; }
-        .sefid-dot-bad { background: #b32d2e; }
-        .sefid-dot-todo { background: #dba617; }
-        .sefid-ok { border-color: #b6e0c8; }
-        .sefid-bad { border-color: #f0c2c2; }
-        .sefid-todo { border-color: #f5e3b3; }
-        .sefid-field { display: block; margin: 0 0 16px; }
-        .sefid-field > span { display: block; font-size: 13px; font-weight: 600; margin: 0 0 6px; }
-        .sefid-field input { width: 100%; max-width: 460px; height: 42px; border-radius: 10px;
-            border: 1px solid #cdd2d7; padding: 0 12px; font-size: 14px; }
-        .sefid-field input:focus { border-color: #2271b1; box-shadow: 0 0 0 3px rgba(34,113,177,.12); outline: none; }
-        .sefid-field em { display: block; font-style: normal; font-size: 12px; color: #646970; margin: 6px 0 0; }
-        .sefid-row { border-top: 1px solid #f0f0f1; padding: 14px 0; }
-        .sefid-row:first-of-type { border-top: 0; padding-top: 4px; }
-        .sefid-switch { display: flex; align-items: flex-start; gap: 12px; cursor: pointer; }
-        .sefid-switch input { position: absolute; opacity: 0; width: 0; height: 0; }
-        .sefid-switch-track { width: 42px; height: 24px; border-radius: 999px; background: #d3d5d8;
-            flex: 0 0 auto; margin-top: 2px; position: relative; transition: background .18s ease; }
-        .sefid-switch-dot { position: absolute; top: 3px; inset-inline-start: 3px; width: 18px; height: 18px;
-            border-radius: 50%; background: #fff; transition: transform .18s ease; }
-        .sefid-switch input:checked + .sefid-switch-track { background: #14804a; }
-        .sefid-switch input:checked + .sefid-switch-track .sefid-switch-dot { transform: translateX(18px); }
-        body.rtl .sefid-switch input:checked + .sefid-switch-track .sefid-switch-dot { transform: translateX(-18px); }
-        .sefid-switch input:focus-visible + .sefid-switch-track { box-shadow: 0 0 0 3px rgba(34,113,177,.35); }
-        .sefid-row-text strong { display: block; font-size: 14px; font-weight: 600; }
-        .sefid-row-text em { display: block; font-style: normal; font-size: 13px; color: #646970;
-            margin-top: 3px; line-height: 1.6; }
-        .sefid-details summary { cursor: pointer; font-weight: 600; font-size: 14px; }
-        .sefid-details[open] summary { margin-bottom: 14px; }
-        .sefid-code { display: block; background: #f6f7f7; border: 1px solid #e3e5e8; border-radius: 8px;
-            padding: 10px 12px; font-size: 12px; overflow-x: auto; }
-        .sefid-save.button { height: 42px; padding: 0 26px; border-radius: 10px; font-size: 14px; }
-    </style>
     <?php
 }
 

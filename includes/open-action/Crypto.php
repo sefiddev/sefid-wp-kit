@@ -1,0 +1,357 @@
+<?php
+// Vendored from github.com/sefiddev/open-action-protocol php/src/Crypto.php, sha256 72175dcbf918cf5fec8a8270958c0376523e9cb8c0d67a36fdc66a6f417c6190. Do not edit here.
+/**
+ * Open Action security (spec §4) in PHP: hybrid identities (Ed25519 from PHP's sodium + ML-DSA-65), hybrid sessions
+ * (X25519 + ML-KEM-768, HKDF-SHA-384, AES-256-GCM), the downgrade guard and replay protection. Same wire as the Go
+ * and TypeScript SDKs. The post-quantum half comes from paragonie/pqcrypto_compat on PHP 8.1 or later; on older PHP a
+ * party is classic only, which the protocol allows (it then never claims hybrid keys).
+ */
+
+namespace SefidDev\OpenAction;
+
+final class Crypto
+{
+    const CONTEXT = 'io.github.sefiddev/open-action';
+    const SIGN_HYBRID = 'ed25519+mldsa65';
+    const SIGN_CLASSIC = 'ed25519';
+    const KEM_HYBRID = 'x25519+mlkem768';
+    const KEM_CLASSIC = 'x25519';
+    const MAX_SKEW = 300;
+    const REPLAY_WINDOW = 600;
+    const SESSION_MAX_AGE = 86400;
+
+    /** Whether this PHP can do the post-quantum half. */
+    public static function pqAvailable()
+    {
+        return PHP_VERSION_ID >= 80100 && PHP_INT_SIZE === 8 && class_exists('\\ParagonIE\\PQCrypto\\MLDSA65') && class_exists('\\ParagonIE\\PQCrypto\\MLKem768');
+    }
+
+    public static function b64($s)
+    {
+        return rtrim(strtr(base64_encode($s), '+/', '-_'), '=');
+    }
+
+    public static function unb64($s)
+    {
+        if (!is_string($s) || !preg_match('/^[A-Za-z0-9_-]*$/', $s)) throw new OAError('open', 'bad base64url');
+        $out = base64_decode(strtr($s, '-_', '+/') . str_repeat('=', (4 - strlen($s) % 4) % 4), true);
+        if ($out === false) throw new OAError('open', 'bad base64url');
+        return $out;
+    }
+
+    public static function signedMessage($purpose, $payload)
+    {
+        return self::CONTEXT . "\n" . $purpose . "\n" . $payload;
+    }
+
+    /** The downgrade guard (spec §4.4): whether this pair must use a hybrid session. */
+    public static function needHybrid($selfPQ, $selfHybrid, $peerPQ, $peerHybrid)
+    {
+        $both = $selfHybrid && $peerHybrid;
+        if ($selfPQ === 'required' || $peerPQ === 'required') {
+            if (!$both) throw new OAError('pq-needed', 'post-quantum required but a side has no post-quantum key');
+            return true;
+        }
+        return $both && $selfPQ !== 'none' && $peerPQ !== 'none';
+    }
+
+    public static function hkdfExtract($salt, $ikm)
+    {
+        return hash_hmac('sha384', $ikm, $salt, true);
+    }
+
+    public static function hkdfExpand($prk, $info, $len)
+    {
+        $t = '';
+        $okm = '';
+        for ($i = 1; strlen($okm) < $len; $i++) {
+            $t = hash_hmac('sha384', $t . $info . chr($i), $prk, true);
+            $okm .= $t;
+        }
+        return substr($okm, 0, $len);
+    }
+
+    /** @return array{0:string,1:string,2:string} sid, k_ab, k_ba */
+    public static function derive($prk, $transcript)
+    {
+        return array(
+            self::b64(self::hkdfExpand($prk, 'oa1 sid' . $transcript, 16)),
+            self::hkdfExpand($prk, 'oa1 a->b' . $transcript, 32),
+            self::hkdfExpand($prk, 'oa1 b->a' . $transcript, 32),
+        );
+    }
+
+    /**
+     * The business's side of oa/session.open (spec §4.3). $raw is the request JSON as received; $agent its signing key.
+     * @return array{0:Session,1:array} the session and the answer
+     */
+    public static function acceptSession(Identity $self, KemKey $kem, $raw, PublicIdentity $agent, $mustHybrid, $now = null)
+    {
+        $now = $now === null ? time() : $now;
+        $req = json_decode($raw, true);
+        if (!is_array($req)) throw new OAError('open', 'bad session.open');
+        if (abs($now - (int) ($req['time'] ?? 0)) > self::MAX_SKEW) throw new OAError('stale', 'time too far off');
+        $signed = Canon::without($raw, 'sig');
+        $agent->verify('session', $signed, (string) ($req['sig'] ?? ''));
+        $alg = (string) ($req['alg'] ?? '');
+        if ($alg === self::KEM_CLASSIC && $mustHybrid) throw new OAError('downgrade', 'classic session refused, both sides can do post-quantum');
+        $eph = self::unb64((string) ($req['x25519'] ?? ''));
+        if (strlen($eph) !== 32) throw new OAError('open', 'bad x25519');
+        $ikm = $kem->shared($eph);
+        if ($alg === self::KEM_HYBRID) {
+            $ikm .= $kem->decapsulate(self::unb64((string) ($req['mlkem'] ?? '')));
+        } elseif ($alg !== self::KEM_CLASSIC) {
+            throw new OAError('open', 'unknown kem alg');
+        }
+        $nonce = self::unb64((string) ($req['nonce'] ?? ''));
+        if (strlen($nonce) !== 32) throw new OAError('open', 'bad nonce');
+        $transcript = hash('sha384', $signed, true);
+        list($sid, $ab, $ba) = self::derive(self::hkdfExtract($nonce, $ikm), $transcript);
+        $expires = $now + self::SESSION_MAX_AGE;
+        $sig = $self->sign('session', $sid . $transcript);
+        // the business sends with b->a and receives with a->b
+        return array(new Session($sid, $expires, $ba, $ab), array('sid' => $sid, 'expires' => $expires, 'sig' => $sig));
+    }
+}
+
+final class OAError extends \RuntimeException
+{
+    public $kind;
+
+    public function __construct($kind, $message)
+    {
+        parent::__construct('open action: ' . $message);
+        $this->kind = $kind;
+    }
+}
+
+/** A party's signing key: Ed25519 always, ML-DSA-65 when hybrid. Seed: 32 bytes classic, 64 bytes hybrid. */
+final class Identity
+{
+    private $ed;
+    private $edSeed;
+    private $mlSeed;
+    private $ml; // array{signingKey, verificationKey} or null
+
+    public function __construct($seed)
+    {
+        if (strlen($seed) !== 32 && strlen($seed) !== 64) throw new \InvalidArgumentException('open action: identity seed must be 32 or 64 bytes');
+        $this->edSeed = substr($seed, 0, 32);
+        $this->ed = sodium_crypto_sign_seed_keypair($this->edSeed);
+        if (strlen($seed) === 64) {
+            if (!Crypto::pqAvailable()) throw new \RuntimeException('open action: this PHP cannot use a hybrid identity');
+            $this->mlSeed = substr($seed, 32);
+            $this->ml = (new \ParagonIE\PQCrypto\MLDSA65())->keyFromSeed($this->mlSeed);
+        }
+    }
+
+    public static function generate($hybrid = true)
+    {
+        return new self(random_bytes($hybrid && Crypto::pqAvailable() ? 64 : 32));
+    }
+
+    public function seed()
+    {
+        return $this->edSeed . ($this->mlSeed === null ? '' : $this->mlSeed);
+    }
+
+    public function hybrid()
+    {
+        return $this->ml !== null;
+    }
+
+    public function publicKey()
+    {
+        $ed = sodium_crypto_sign_publickey($this->ed);
+        if ($this->ml === null) return new PublicIdentity(Crypto::SIGN_CLASSIC, $ed, null);
+        return new PublicIdentity(Crypto::SIGN_HYBRID, $ed, $this->ml['verificationKey']->bytes());
+    }
+
+    public function sign($purpose, $payload)
+    {
+        $msg = Crypto::signedMessage($purpose, $payload);
+        $edSig = sodium_crypto_sign_detached($msg, sodium_crypto_sign_secretkey($this->ed));
+        if ($this->ml === null) return 'oa1c.' . Crypto::b64($edSig);
+        return 'oa1.' . Crypto::b64($edSig) . '.' . Crypto::b64($this->ml['signingKey']->sign($msg, Crypto::CONTEXT)->bytes());
+    }
+}
+
+final class PublicIdentity
+{
+    public $alg;
+    private $ed;
+    private $ml;
+
+    public function __construct($alg, $ed, $ml)
+    {
+        $this->alg = $alg;
+        $this->ed = $ed;
+        $this->ml = $ml;
+    }
+
+    public static function parse($alg, $pub)
+    {
+        $raw = Crypto::unb64($pub);
+        if ($alg === Crypto::SIGN_CLASSIC) {
+            if (strlen($raw) !== 32) throw new \InvalidArgumentException('open action: ed25519 key must be 32 bytes');
+            return new self($alg, $raw, null);
+        }
+        if ($alg === Crypto::SIGN_HYBRID) {
+            if (strlen($raw) !== 32 + 1952) throw new \InvalidArgumentException('open action: hybrid sign key has the wrong size');
+            return new self($alg, substr($raw, 0, 32), substr($raw, 32));
+        }
+        throw new \InvalidArgumentException('open action: unknown sign alg');
+    }
+
+    public function hybrid()
+    {
+        return $this->ml !== null;
+    }
+
+    public function encode()
+    {
+        return Crypto::b64($this->ed . ($this->ml === null ? '' : $this->ml));
+    }
+
+    /** A hybrid key accepts only a hybrid signature with both halves valid (spec §4.4). */
+    public function verify($purpose, $payload, $sig)
+    {
+        $msg = Crypto::signedMessage($purpose, $payload);
+        $parts = explode('.', (string) $sig);
+        $good = false;
+        try {
+            if (count($parts) === 2 && $parts[0] === 'oa1c' && $this->ml === null) {
+                $good = sodium_crypto_sign_verify_detached(Crypto::unb64($parts[1]), $msg, $this->ed);
+            } elseif (count($parts) === 3 && $parts[0] === 'oa1' && $this->ml !== null && Crypto::pqAvailable()) {
+                $good = sodium_crypto_sign_verify_detached(Crypto::unb64($parts[1]), $msg, $this->ed)
+                    && \ParagonIE\PQCrypto\MLDSA65\VerificationKey::fromBytes($this->ml)->verify(\ParagonIE\PQCrypto\MLDSA65\Signature::fromBytes(Crypto::unb64($parts[2])), $msg, Crypto::CONTEXT);
+            }
+        } catch (\Throwable $e) {
+            $good = false;
+        }
+        if (!$good) throw new OAError('bad-signature', 'bad signature');
+    }
+}
+
+/** A party's session key pair: X25519 always, ML-KEM-768 when hybrid. Seed: 32 bytes classic, 96 bytes hybrid. */
+final class KemKey
+{
+    private $x;
+    private $mlSeed;
+
+    public function __construct($seed)
+    {
+        if (strlen($seed) !== 32 && strlen($seed) !== 96) throw new \InvalidArgumentException('open action: kem seed must be 32 or 96 bytes');
+        $this->x = substr($seed, 0, 32);
+        if (strlen($seed) === 96) {
+            if (!Crypto::pqAvailable()) throw new \RuntimeException('open action: this PHP cannot use a hybrid session key');
+            $this->mlSeed = substr($seed, 32);
+        }
+    }
+
+    public static function generate($hybrid = true)
+    {
+        return new self(random_bytes($hybrid && Crypto::pqAvailable() ? 96 : 32));
+    }
+
+    public function seed()
+    {
+        return $this->x . ($this->mlSeed === null ? '' : $this->mlSeed);
+    }
+
+    public function hybrid()
+    {
+        return $this->mlSeed !== null;
+    }
+
+    /** @return array{alg:string,pub:string} */
+    public function publicKey()
+    {
+        $x = sodium_crypto_scalarmult_base($this->x);
+        if ($this->mlSeed === null) return array('alg' => Crypto::KEM_CLASSIC, 'pub' => Crypto::b64($x));
+        $keys = \ParagonIE\PQCrypto\MLKem768::keyGenInternal(substr($this->mlSeed, 0, 32), substr($this->mlSeed, 32, 32));
+        return array('alg' => Crypto::KEM_HYBRID, 'pub' => Crypto::b64($x . $keys['encapsulationKey']));
+    }
+
+    public function shared($eph)
+    {
+        $s = sodium_crypto_scalarmult($this->x, $eph);
+        if ($s === str_repeat("\0", 32)) throw new OAError('open', 'bad x25519');
+        return $s;
+    }
+
+    public function decapsulate($ct)
+    {
+        if ($this->mlSeed === null) throw new OAError('pq-needed', 'no post-quantum key');
+        try {
+            return (new \ParagonIE\PQCrypto\MLKem768\DecapsulationKey($this->mlSeed))->decapsulate($ct);
+        } catch (\Throwable $e) {
+            throw new OAError('open', 'handshake does not open');
+        }
+    }
+}
+
+/** One session: one key to send, one to receive (spec §4.5). */
+final class Session
+{
+    public $id;
+    public $expires;
+    private $send;
+    private $recv;
+
+    public function __construct($id, $expires, $send, $recv)
+    {
+        $this->id = $id;
+        $this->expires = (int) $expires;
+        $this->send = $send;
+        $this->recv = $recv;
+    }
+
+    /** What a server keeps (a transient, a database row); keep it like a password. */
+    public function store()
+    {
+        return array('id' => $this->id, 'expires' => $this->expires, 'send' => Crypto::b64($this->send), 'recv' => Crypto::b64($this->recv));
+    }
+
+    public static function load(array $st, $now = null)
+    {
+        $now = $now === null ? time() : $now;
+        if ((int) ($st['expires'] ?? 0) <= $now) throw new OAError('expired', 'session expired');
+        return new self((string) $st['id'], (int) $st['expires'], Crypto::unb64((string) $st['send']), Crypto::unb64((string) $st['recv']));
+    }
+
+    private static function aad($sid, $t, $method, $path)
+    {
+        return "oa1\n" . $sid . "\n" . $t . "\n" . $method . "\n" . $path;
+    }
+
+    /** @return array{session:string,nonce:string,time:int,body:string} */
+    public function seal($method, $path, $plain, $now = null)
+    {
+        $now = $now === null ? time() : $now;
+        if ($now >= $this->expires) throw new OAError('expired', 'session expired');
+        $nonce = random_bytes(12);
+        $tag = '';
+        $ct = openssl_encrypt($plain, 'aes-256-gcm', $this->send, OPENSSL_RAW_DATA, $nonce, $tag, self::aad($this->id, $now, $method, $path), 16);
+        return array('session' => $this->id, 'nonce' => Crypto::b64($nonce), 'time' => $now, 'body' => $ct . $tag);
+    }
+
+    /**
+     * Opens a sealed message. $seen(sid, nonce, ttl) returns true when the pair was seen; it runs only after the
+     * message opened, so a forged message cannot burn a real nonce.
+     */
+    public function open($method, $path, array $m, $seen = null, $now = null)
+    {
+        $now = $now === null ? time() : $now;
+        if ($m['session'] !== $this->id) throw new OAError('open', 'other session');
+        if ($now >= $this->expires) throw new OAError('expired', 'session expired');
+        if (abs($now - (int) $m['time']) > Crypto::MAX_SKEW) throw new OAError('stale', 'time too far off');
+        $nonce = Crypto::unb64((string) $m['nonce']);
+        $body = (string) $m['body'];
+        if (strlen($nonce) !== 12 || strlen($body) < 16) throw new OAError('open', 'message does not open');
+        $plain = openssl_decrypt(substr($body, 0, -16), 'aes-256-gcm', $this->recv, OPENSSL_RAW_DATA, $nonce, substr($body, -16), self::aad($this->id, (int) $m['time'], $method, $path));
+        if ($plain === false) throw new OAError('open', 'message does not open');
+        if ($seen !== null && call_user_func($seen, $this->id, (string) $m['nonce'], Crypto::REPLAY_WINDOW)) throw new OAError('replay', 'message seen before');
+        return $plain;
+    }
+}

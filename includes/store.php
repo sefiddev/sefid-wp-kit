@@ -14,23 +14,7 @@ if (!defined('ABSPATH')) {
 
 /** Any store route: the same signature as every Sefid call, over this route's own path. */
 function sefid_store_verify($request) {
-    $secret = sefid_opt('secret_key');
-    $public = sefid_opt('public_key');
-    if (!$secret || !$public) return false;
-    $key = (string) $request->get_header('x-sefid-key');
-    if (!$key || !hash_equals($public, $key)) return false;
-    $ts    = (string) $request->get_header('x-sefid-timestamp');
-    $nonce = (string) $request->get_header('x-sefid-nonce');
-    $sig   = (string) $request->get_header('x-sefid-signature');
-    if (!$ts || !$nonce || !$sig) return false;
-    if (abs(round(microtime(true) * 1000) - intval($ts)) > 5 * 60 * 1000) return false;
-    // a nonce is used once (five minutes is the window the timestamp allows)
-    $seen = 'sefid_nonce_' . md5($nonce);
-    if (get_transient($seen)) return false;
-    set_transient($seen, 1, 6 * MINUTE_IN_SECONDS);
-    $body = $request->get_body();
-    $path = '/wp-json' . $request->get_route();
-    return hash_equals(sefid_sign_request('POST', $path, $ts, $nonce, $body === null ? '' : $body), $sig);
+    return sefid_verify_signed($request, '/wp-json' . $request->get_route(), true);
 }
 
 /**
@@ -121,7 +105,10 @@ function sefid_store_products_search($request) {
 
 function sefid_store_products_get($request) {
     $p = sefid_store_body($request);
-    $row = sefid_store_product(wc_get_product(isset($p['id']) ? absint($p['id']) : 0));
+    $prod = wc_get_product(isset($p['id']) ? absint($p['id']) : 0);
+    // published products only: a draft, private or pending one is not the shop's to show
+    if ($prod && $prod->get_status() !== 'publish') $prod = null;
+    $row = sefid_store_product($prod);
     return $row ? sefid_store_ok(array('products' => array($row))) : sefid_store_no('not_found');
 }
 
@@ -305,11 +292,11 @@ function sefid_store_routes() {
     );
 }
 
-add_action('rest_api_init', function () {
-    foreach (sefid_store_routes() as $route => $cb) {
-        register_rest_route('sefid/v1', $route, array('methods' => 'POST', 'callback' => $cb, 'permission_callback' => 'sefid_store_verify'));
-    }
-});
+/*
+  3.5.0 (2026-12-08): the signed /store/* routes are no longer registered. Sefid reaches the same callbacks through Open
+  Action only (includes/open-action.php; Soroush: «کلا بیا کامل مهاجرت کنیم به oap»). The routes as they were, for the
+  record: docs/_archive/sefid/2026-12-08-store-api-signed-routes.md in Sefid's repository.
+*/
 
 /* ── Sync mode: a stock or price change reaches Sefid at once, like any product save ─ */
 

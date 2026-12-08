@@ -1,10 +1,10 @@
-=== Sefid WP Kit ===
+=== Sefid Kit ===
 Contributors: sefiddev
 Tags: chatbot, ai assistant, woocommerce, live chat, product search
 Requires at least: 5.8
-Tested up to: 6.9
+Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 3.3.0
+Stable tag: 3.5.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -12,7 +12,7 @@ Add the Sefid AI assistant to your site: an on-page chat widget, product sync fo
 
 == Description ==
 
-Sefid WP Kit connects your WordPress or WooCommerce site to [Sefid](https://sefid.dev), a hosted AI assistant service. Once connected, a chat widget appears on your site and can answer questions about your business, search your products, and — for WooCommerce stores — tell a signed-in customer where their order is.
+Sefid Kit connects your WordPress or WooCommerce site to [Sefid](https://sefid.dev), a hosted AI assistant service. Once connected, a chat widget appears on your site and can answer questions about your business, search your products, and — for WooCommerce stores — tell a signed-in customer where their order is.
 
 **What it does**
 
@@ -31,9 +31,14 @@ Sefid WP Kit connects your WordPress or WooCommerce site to [Sefid](https://sefi
 
 This plugin connects to **Sefid**, a third-party service operated by sefid.dev, which provides the AI assistant. The plugin is a client for that service and does not work without it.
 
+Sefid runs in two regions, and your site talks to only one of them: the one your account belongs to. When you save your keys, the plugin asks each region once whether it knows them and keeps the one that does.
+
+* **Sefid Iran:** api.sefid.dev (the plugin's calls) and sefid.dev (the widget script). Terms: https://sefid.dev/terms/ Privacy: https://sefid.dev/privacy/
+* **Sefid Europe:** eu.sefid.dev (the plugin's calls and the widget script), hosted in the European Union. Terms: https://eu.sefid.dev/terms/ Privacy: https://eu.sefid.dev/privacy/
+
 **When data is sent**
 
-* When you save your connection keys — to verify the connection.
+* When you save your connection keys: to verify them, and to find the region that knows them (each region is asked at most once).
 * When a product is created, updated or deleted, if *Product sync* is enabled — so the assistant can search your catalogue.
 * When an order changes status, if *Order tracking* is enabled.
 * When your store sends a customer notice, if *Customer notices* is enabled.
@@ -47,16 +52,14 @@ This plugin connects to **Sefid**, a third-party service operated by sefid.dev, 
 * With customer notices: the customer identifier and the message text your store provided.
 * From the widget: the visitor's chat messages, and any contact details they choose to give.
 
-Service terms: https://sefid.dev/terms
-Privacy policy: https://sefid.dev/privacy
 
-You need a Sefid account to obtain the connection keys. Every feature that sends data is a setting you turn on yourself; with all of them off, the plugin sends nothing beyond the connection check.
+You need a Sefid account to obtain the connection keys. Nothing is sent before you save your keys. Product sync is the service itself (the assistant answers from your catalogue) and is on once connected; you can switch it to live search in the settings. Customer notices are off until you turn them on.
 
 == Installation ==
 
 1. Install and activate the plugin.
 2. Go to **Sefid** in the WordPress admin menu.
-3. Paste the public key and secret key from your Sefid panel and save.
+3. Paste the public key and secret key from your Sefid panel and save. The plugin finds your region (Iran or Europe) by itself.
 4. The status line at the top of the settings page turns green once the connection is live. The first full catalogue sync then runs in the background.
 
 If you downloaded the plugin from your own Sefid panel, the keys are already filled in and you can skip steps 3 and 4.
@@ -66,6 +69,10 @@ If you downloaded the plugin from your own Sefid panel, the keys are already fil
 = Do I need a Sefid account? =
 
 Yes. The plugin is a client for the Sefid service and needs connection keys from a Sefid account.
+
+= Does it work with Sefid Europe and Sefid Iran? =
+
+Yes, with either. You only paste your keys; the plugin finds which region they belong to and shows it next to "Connected".
 
 = Does it work without WooCommerce? =
 
@@ -80,6 +87,21 @@ No. The widget is a single asynchronous script, and every call to Sefid is fire-
 Every option, transient and scheduled task the plugin created is removed. Nothing is left behind in your database.
 
 == Changelog ==
+
+= 3.5.0 =
+* Sefid now reaches your shop through Open Action (actions over MCP, github.com/sefiddev/open-action-protocol): one address, /wp-json/sefid/v1/open-action, with a signed discovery document. Security is post-quantum first on PHP 8.1 or later (Ed25519 + ML-DSA-65 signatures, X25519 + ML-KEM-768 sessions, every message sealed with AES-256-GCM); PHP 7.4 to 8.0 uses the classic keys.
+* The shop's keys are made once on your site and never leave it; Sefid's key is checked from its signed document.
+* The old signed /store/* routes are no longer registered; the same products, cart, addresses, orders and checkout work as before, through Open Action.
+
+= 3.4.1 =
+* Customer notices are off until you turn them on.
+* Every signed call from Sefid is used once: a repeated request is refused, and its nonce is kept only after the signature checks.
+* Only published products are read.
+
+= 3.4.0 =
+* The plugin's name is now "Sefid Kit" (it was "Sefid WP Kit"; WordPress.org does not allow "WP" in a plugin's name). Nothing else about it changes.
+* Works with both Sefid regions, Iran and Europe: paste your keys and the plugin finds the region that knows them; the settings screen says which one it is connected to.
+* Ready for the WordPress.org plugin directory: a copy from WordPress.org is updated by WordPress.org; only a copy downloaded from a Sefid panel checks Sefid for updates.
 
 = 3.3.0 =
 * The shop's abilities for AI assistants (WordPress 6.9+ Abilities API): product search and details for signed-in users; a customer's own orders, cart, addresses and checkout for that customer only. On by default; `define('SEFID_ABILITIES', false);` in wp-config.php turns them off.
