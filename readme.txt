@@ -4,7 +4,7 @@ Tags: chatbot, ai assistant, woocommerce, live chat, product search
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 3.5.0
+Stable tag: 3.6.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -87,6 +87,10 @@ No. The widget is a single asynchronous script, and every call to Sefid is fire-
 Every option, transient and scheduled task the plugin created is removed. Nothing is left behind in your database.
 
 == Changelog ==
+
+= 3.6.0 =
+* DCP 1.0's fast path: an agent opens a session and makes its first call in one round trip, with forward secrecy; a retried order runs once; several calls can go in one round trip; every confirmed order carries a receipt signed by your shop.
+* The shop's protocol document is signed once a day instead of on every request, and carries an ETag: an agent that already has it gets a short «not changed» answer (about 0.3 kB instead of 9 kB), and the shop saves one post-quantum signature per request.
 
 = 3.5.0 =
 * Sefid now reaches your shop through Open Action (actions over MCP, github.com/sefiddev/open-action-protocol): one address, /wp-json/sefid/v1/open-action, with a signed discovery document. Security is post-quantum first on PHP 8.1 or later (Ed25519 + ML-DSA-65 signatures, X25519 + ML-KEM-768 sessions, every message sealed with AES-256-GCM); PHP 7.4 to 8.0 uses the classic keys.

@@ -3,7 +3,7 @@
  * Plugin Name: Sefid Kit
  * Plugin URI: https://github.com/sefiddev/sefid-wp-kit
  * Description: Add the Sefid AI assistant to your site: an on-page chat widget, product sync for in-chat search, and order tracking for WooCommerce stores.
- * Version: 3.5.0
+ * Version: 3.6.0
  * Requires at least: 5.8
  * Requires PHP: 7.4
  * Author: sefid.dev
@@ -67,7 +67,7 @@ define('SEFID_CONN_T', 'sefid_conn_cache');    // connection check result
 define('SEFID_CONN_ERR_T', 'sefid_conn_err');  // last failure reason
 define('SEFID_UPDATE_T', 'sefid_update_info'); // latest-version cache
 
-define('SEFID_VERSION', '3.5.0');
+define('SEFID_VERSION', '3.6.0');
 
 /* ── Settings ─────────────────────────────────────────────────────────── */
 

@@ -1,5 +1,5 @@
 <?php
-// Vendored from github.com/sefiddev/open-action-protocol php/src/Server.php, sha256 30c10f0ade3bd85f67629db734d14b7e494047f229eb0526302ff24bb017cbe7. Do not edit here.
+// Vendored from github.com/sefiddev/open-action-protocol php/src/Server.php, sha256 da817f2a2e95b4e785b6b907969df9dc277000aa44a00d656dcb642ba65f0370. Do not edit here.
 /**
  * An Open Action business endpoint in PHP (spec §3 to §10 over MCP 2026-07-28), free of any framework: give it the
  * request (method, path, headers, body) and send back the [status, headers, body] it returns. WordPress, Laravel or
@@ -32,6 +32,14 @@ final class Protocol
     const E_REFUSED = -32012;
     const E_HEADER_MISMATCH = -32020;
     const E_UNSUPPORTED_VERSION = -32022;
+    // DCP 1.0's fast path (spec §13), as the Go SDK's oa/fastpath.go: the hello, idempotency, pipelines, receipts
+    const EXTENSION_DCP = 'io.github.sefiddev/dcp';
+    const META_IDEMPOTENCY = 'io.github.sefiddev/dcp-idempotency';
+    const META_RECEIPT = 'io.github.sefiddev/dcp-receipt';
+    const E_IDEMPOTENCY_CONFLICT = -32014;
+    const E_EARLY_REFUSED = -32015;
+    const IDEMPOTENCY_LIFE = 86400;
+    const MAX_PIPELINE = 16;
 
     // ---- the envelope (spec §6)
 
@@ -146,7 +154,11 @@ final class Server
      * (Identity), signKid, kems (kid => KemKey), agents (callable url => ['sign' => PublicIdentity, 'pq', 'hybrid'] or
      * null), sessionGet (callable sid => ['st' => array, 'agent' => string] or null), sessionPut (callable st, agent),
      * seen (callable sid, nonce, ttl => bool), tools (list of ['name', 'meta', 'handle' => callable(array $call):
-     * array result, 'description'?, 'inputSchema'?]), allowOrigins (list), log (callable level, message).
+     * array result, 'description'?, 'inputSchema'?]), allowOrigins (list), log (callable level, message), legacy ('draft':
+     * the Open Action draft only, no §13), kept (callable key, value = null, ttl = 0: the result of a keyed call,
+     * read with one argument and written with three; a WordPress transient), docCache
+     * (callable key, callable make => string: keeps the signed document between requests, so it is signed once and its
+     * ETag stays the same; a WordPress transient, APCu, a file).
      */
     public function __construct(array $o)
     {
@@ -168,9 +180,44 @@ final class Server
                 'keys' => array('sign' => array(array('kid' => $this->o['signKid'], 'alg' => $pub->alg, 'pub' => $pub->encode())), 'kem' => $kem));
             if (!empty($this->o['notices'])) $doc['notices'] = $this->o['notices'];
             if (!empty($this->o['profiles'])) $doc['profiles'] = $this->o['profiles'];
-            $this->docText = Protocol::signDocument($doc, $this->o['identity']);
+            // a business that speaks DCP 1.0's fast path (§13) says so, signed with the rest; an agent uses it only then
+            if ($this->full()) $doc['dcp'] = '1';
+            $identity = $this->o['identity'];
+            $make = function () use ($doc, $identity) { return Protocol::signDocument($doc, $identity); };
+            // the same inputs give the same key, so a new key or endpoint signs a new document at once
+            $this->docText = isset($this->o['docCache']) ? (string) call_user_func($this->o['docCache'], 'oa-doc-' . substr(hash('sha256', Protocol::jsonText($doc)), 0, 32), $make) : $make();
         }
         return $this->docText;
+    }
+
+    /**
+     * The discovery answer [status, headers, body] with the document's ETag; give the request's If-None-Match and an
+     * agent that has the document already gets 304 and no body, about 0.3 kB in place of 9 kB (decision 0251).
+     */
+    public function discoveryResponse($ifNoneMatch = '')
+    {
+        $text = $this->discovery();
+        $tag = self::etag($text);
+        $headers = array('Content-Type' => 'application/json', 'Cache-Control' => 'public, max-age=3600', 'ETag' => $tag);
+        if (self::etagMatch((string) $ifNoneMatch, $tag)) return array(304, $headers, '');
+        return array(200, $headers, $text);
+    }
+
+    /** A document's strong ETag: the first 16 bytes of its SHA-256, base64url, quoted (as the Go and TypeScript SDKs). */
+    public static function etag($text)
+    {
+        return '"' . rtrim(strtr(base64_encode(substr(hash('sha256', (string) $text, true), 0, 16)), '+/', '-_'), '=') . '"';
+    }
+
+    /** Whether an If-None-Match header names $tag (RFC 9110 §13.1.2: a list, «*», weak tags compared weakly). */
+    public static function etagMatch($header, $tag)
+    {
+        $want = preg_replace('#^W/#', '', $tag);
+        foreach (explode(',', (string) $header) as $t) {
+            $t = preg_replace('#^W/#', '', trim($t));
+            if ($t === '*' || ($t !== '' && $t === $want)) return true;
+        }
+        return false;
     }
 
     private function log($level, $msg)
@@ -210,7 +257,7 @@ final class Server
             if (is_array($probe) && !array_key_exists('id', $probe) && is_string($probe['method'] ?? null) && strpos($probe['method'], 'notifications/') === 0) {
                 return array(202, array(), '');
             }
-            $out = $this->dispatch($body, null, '', (string) ($headers['mcp-protocol-version'] ?? ''));
+            $out = $this->dispatch($body, null, '', (string) ($headers['mcp-protocol-version'] ?? ''), $path);
             $bad = isset($out['error']) && in_array($out['error']['code'], array(Protocol::E_PARSE, Protocol::E_INVALID_REQUEST, Protocol::E_INVALID_PARAMS, Protocol::E_HEADER_MISMATCH, Protocol::E_UNSUPPORTED_VERSION), true);
             return self::json($bad ? 400 : 200, $out);
         }
@@ -228,7 +275,7 @@ final class Server
             $this->log('warning', 'open action: sealed message refused: ' . $e->getMessage());
             return self::json(200, self::err(null, Protocol::E_SESSION_UNKNOWN, 'message refused'));
         }
-        $out = $this->dispatch($plain, $sess, (string) $got['agent'], '');
+        $out = $this->dispatch($plain, $sess, (string) $got['agent'], '', $path);
         $m = $sess->seal('POST', $path, Protocol::jsonText($out));
         return array(200, array('Content-Type' => Protocol::SEALED_TYPE, 'OA-Session' => $m['session'], 'OA-Nonce' => $m['nonce'], 'OA-Time' => (string) $m['time'], 'Cache-Control' => 'no-store'), $m['body']);
     }
@@ -249,10 +296,17 @@ final class Server
 
     private function capabilities()
     {
-        return array('tools' => new \stdClass(), 'resources' => new \stdClass(), 'extensions' => array(Protocol::EXTENSION => array('version' => '1', 'profiles' => $this->o['profiles'] ?? array(), 'pq' => $this->pq, 'changes' => false)));
+        $x = array(Protocol::EXTENSION => array('version' => '1', 'profiles' => $this->o['profiles'] ?? array(), 'pq' => $this->pq, 'changes' => false));
+        if ($this->full()) $x[Protocol::EXTENSION_DCP] = array('version' => '1.0', 'hello' => true, 'idempotency' => true, 'pipeline' => true, 'receipts' => true, 'listen' => false);
+        return array('tools' => new \stdClass(), 'resources' => new \stdClass(), 'extensions' => $x);
     }
 
-    private function dispatch($text, $sess, $agent, $header)
+    private function full()
+    {
+        return ($this->o['legacy'] ?? '') !== 'draft';
+    }
+
+    private function dispatch($text, $sess, $agent, $header, $path = '')
     {
         $req = json_decode($text, true);
         if (!is_array($req)) return self::err(null, Protocol::E_PARSE, 'parse error');
@@ -277,6 +331,16 @@ final class Server
                         '_meta' => array(Protocol::META_SERVER_INFO => array('name' => $this->o['name'], 'version' => $this->o['version'] ?? '1')), 'ttlMs' => 3600000, 'cacheScope' => 'public'));
                 case 'oa/session.open':
                     return $this->sessionOpen($id, $text);
+                case 'dcp/hello':
+                    if (!$this->full()) return self::err($id, Protocol::E_NO_METHOD, 'method not found');
+                    return $this->hello($id, $text, $path);
+                case 'dcp/pipeline':
+                    if (!$this->full()) return self::err($id, Protocol::E_NO_METHOD, 'method not found');
+                    if (!$sess) return self::err($id, Protocol::E_SESSION_NEEDED, 'this needs a sealed session');
+                    return $this->pipeline($id, $text, $agent);
+                case 'dcp/listen':
+                    // a PHP request cannot be held open for a listening agent; the capability says listen: false
+                    return self::err($id, Protocol::E_NO_METHOD, 'this business does not offer listen');
                 case 'tools/list':
                     $list = array();
                     foreach ($this->tools as $t) {
@@ -340,13 +404,167 @@ final class Server
             }
         }
         if (($t['meta']['signin'] ?? '') === 'yes' && !$call['identity']) return self::ok($id, Protocol::answer(Protocol::needs('signin', 'Sign in first.')));
-        try {
-            $res = call_user_func($t['handle'], $call);
-        } catch (\Throwable $e) {
-            $this->log('error', 'open action: tool ' . $t['name'] . ' failed: ' . $e->getMessage());
-            $res = Protocol::answer(Protocol::refused('busy', 'The shop did not answer; try again in a moment.', null, array('retryAfter' => 5)));
+        // the arguments exactly as sent: an idempotency key and a receipt are over them, not over PHP's arrays
+        $sent = json_decode($text, false);
+        $argsJson = Protocol::jsonText(isset($sent->params->arguments) ? $sent->params->arguments : new \stdClass());
+        if ($argsJson === '[]') $argsJson = '{}';
+        $key = is_string($meta[Protocol::META_IDEMPOTENCY] ?? null) && strlen($meta[Protocol::META_IDEMPOTENCY]) <= 128 ? $meta[Protocol::META_IDEMPOTENCY] : '';
+        $keyed = $key !== '' && $sealed && $this->full();
+        $hash = hash('sha256', $t['name'] . "\0" . Canon::text($argsJson));
+        $store = $agent . "\0" . $key;
+        if ($keyed && ($was = $this->kept($store)) !== null) {
+            // the same key is the same call: it ran once, and a retry gets the first answer (§13.2)
+            if (($was['hash'] ?? '') !== $hash) return self::err($id, Protocol::E_IDEMPOTENCY_CONFLICT, 'this idempotency key was used with another request');
+            $res = $was['res'];
+            unset($res['_meta']);
+        } else {
+            $failed = false;
+            try {
+                $res = call_user_func($t['handle'], $call);
+            } catch (\Throwable $e) {
+                $failed = true;
+                $this->log('error', 'open action: tool ' . $t['name'] . ' failed: ' . $e->getMessage());
+                $res = Protocol::answer(Protocol::refused('busy', 'The shop did not answer; try again in a moment.', null, array('retryAfter' => 5)));
+            }
+            if ($keyed && !$failed) $this->kept($store, array('hash' => $hash, 'res' => $res), Protocol::IDEMPOTENCY_LIFE);
         }
         if (!isset($res['resultType'])) $res['resultType'] = 'complete';
+        // a receipt for what the person said yes to: the business's signature over the request and its answer (§13.4)
+        if ($this->full() && $sealed && ($t['meta']['confirm'] ?? '') === 'yes' && (($res['structuredContent']['status'] ?? '') === 'done')) {
+            $time = time();
+            $body = Canon::text('{"agent":' . Protocol::jsonText($agent) . ',"arguments":' . $argsJson . ',"business":' . Protocol::jsonText($this->o['host'])
+                . ',"result":' . Protocol::jsonText($res['structuredContent']) . ',"time":' . $time . ',"tool":' . Protocol::jsonText($t['name']) . '}');
+            if (!isset($res['_meta']) || !is_array($res['_meta'])) $res['_meta'] = array();
+            $res['_meta'][Protocol::META_RECEIPT] = array('time' => $time, 'sig' => $this->o['identity']->sign('receipt', $body));
+        }
         return self::ok($id, $res);
+    }
+
+    /** A keyed call's kept result: read with one argument, written with three (the kept option, or this request's memory). */
+    private $keptHere = array();
+    private function kept($key, $value = null, $ttl = 0)
+    {
+        if (isset($this->o['kept'])) return $value === null ? call_user_func($this->o['kept'], $key) : call_user_func($this->o['kept'], $key, $value, $ttl);
+        if ($value === null) return $this->keptHere[$key] ?? null;
+        $this->keptHere[$key] = $value;
+        return null;
+    }
+
+    /** dcp/hello (§13.1): one round trip to a session, the first call inside it. */
+    private function hello($id, $text, $path)
+    {
+        $sent = json_decode($text, false);
+        if (!isset($sent->params->hello) || !is_object($sent->params->hello)) return self::err($id, Protocol::E_INVALID_PARAMS, 'bad dcp/hello');
+        $raw = Protocol::jsonText($sent->params->hello); // exactly as sent: the signature covers every field
+        $h = json_decode($raw, true);
+        $kem = $this->o['kems'][(string) ($h['kid'] ?? '')] ?? null;
+        if (!$kem) return self::err($id, Protocol::E_REFUSED, 'unknown kid');
+        $agent = (string) ($h['agent'] ?? '');
+        $a = call_user_func($this->o['agents'], $agent);
+        if (!$a) return self::err($id, Protocol::E_REFUSED, 'unknown agent');
+        try {
+            $must = Crypto::needHybrid($this->pq, $this->o['identity']->hybrid() && $kem->hybrid(), $a['pq'], $a['hybrid']);
+            list($sess, $early, $answer) = Crypto::acceptHello($kem, $raw, $a['sign'], $must);
+        } catch (\Throwable $e) {
+            $this->log('warning', 'dcp: hello refused: ' . $e->getMessage());
+            return self::err($id, Protocol::E_REFUSED, 'hello refused');
+        }
+        // a hello is taken once: a resent one (with its early request) is refused inside the clock window, the clock after
+        if (isset($this->o['seen']) && call_user_func($this->o['seen'], "hello\0" . $agent, (string) ($h['nonce'] ?? ''), 2 * Crypto::MAX_SKEW + 60)) {
+            return self::err($id, Protocol::E_REFUSED, 'hello already used');
+        }
+        call_user_func($this->o['sessionPut'], $sess->store(), $agent);
+        $out = array('answer' => $answer);
+        if (isset($sent->params->early) && is_object($sent->params->early)) {
+            $e = $sent->params->early;
+            try {
+                $plain = $early->open('POST', $path, array('session' => $early->id, 'nonce' => (string) ($e->nonce ?? ''), 'time' => (int) ($e->time ?? 0), 'body' => Crypto::unb64((string) ($e->body ?? ''))), null);
+            } catch (\Throwable $x) {
+                $plain = null;
+            }
+            if ($plain === null) $resp = self::err(null, Protocol::E_EARLY_REFUSED, 'the early request did not open');
+            elseif (!$this->earlyAllowed($plain)) $resp = self::err(null, Protocol::E_EARLY_REFUSED, 'only a read or a keyed call may ride the hello; send it in the session');
+            else $resp = $this->dispatch($plain, $sess, $agent, '', $path);
+            $m = $sess->seal('POST', $path, Protocol::jsonText($resp));
+            $out['early'] = array('nonce' => $m['nonce'], 'time' => $m['time'], 'body' => Crypto::b64($m['body']));
+        }
+        return self::ok($id, $out);
+    }
+
+    /** The first flight has no forward secrecy: a call to a tool marked read, or a keyed call (§13.1). */
+    private function earlyAllowed($plain)
+    {
+        $r = json_decode($plain, true);
+        if (!is_array($r) || ($r['method'] ?? '') !== 'tools/call') return false;
+        $t = $this->tools[(string) ($r['params']['name'] ?? '')] ?? null;
+        if (!$t) return false;
+        return !empty($t['meta']['read']) || is_string($r['params']['_meta'][Protocol::META_IDEMPOTENCY] ?? null);
+    }
+
+    /** dcp/pipeline (§13.3): a chain of calls in one round trip; a step may read an earlier step's result. */
+    private function pipeline($id, $text, $agent)
+    {
+        $sent = json_decode($text, false);
+        $steps = isset($sent->params->steps) && is_array($sent->params->steps) ? $sent->params->steps : array();
+        if (count($steps) === 0 || count($steps) > Protocol::MAX_PIPELINE) return self::err($id, Protocol::E_INVALID_PARAMS, 'bad dcp/pipeline');
+        $meta = isset($sent->params->_meta) && is_object($sent->params->_meta) ? $sent->params->_meta : new \stdClass();
+        $base = is_string($meta->{Protocol::META_IDEMPOTENCY} ?? null) ? $meta->{Protocol::META_IDEMPOTENCY} : '';
+        $data = array();
+        $out = array();
+        foreach ($steps as $st) {
+            $sid = (string) ($st->id ?? '');
+            $name = (string) ($st->name ?? '');
+            if ($sid === '' || $name === '') return self::err($id, Protocol::E_INVALID_PARAMS, 'a step needs an id and a name');
+            if (array_key_exists($sid, $data)) return self::err($id, Protocol::E_INVALID_PARAMS, 'step ids must differ');
+            try {
+                $args = self::resolveFrom(isset($st->arguments) ? $st->arguments : new \stdClass(), $data);
+            } catch (\Throwable $e) {
+                $out[] = array('id' => $sid, 'error' => array('code' => Protocol::E_INVALID_PARAMS, 'message' => $e->getMessage()));
+                break;
+            }
+            $m = clone $meta;
+            // each step is kept under its own key, so a retried pipeline runs nothing twice
+            if ($base !== '') $m->{Protocol::META_IDEMPOTENCY} = $base . ':' . $sid;
+            $stepText = Protocol::jsonText((object) array('jsonrpc' => '2.0', 'id' => $id, 'method' => 'tools/call', 'params' => (object) array('name' => $name, 'arguments' => $args, '_meta' => $m)));
+            $step = json_decode($stepText, true);
+            $resp = $this->call($id, $step['params'], $stepText, true, $agent);
+            if (isset($resp['error'])) {
+                $out[] = array('id' => $sid, 'error' => $resp['error']);
+                break;
+            }
+            $res = $resp['result'];
+            $out[] = array('id' => $sid, 'result' => $res);
+            if (($res['structuredContent']['status'] ?? '') !== 'done') break; // needs something, or refused: the agent decides
+            $data[$sid] = json_decode(Protocol::jsonText($res['structuredContent']['data'] ?? null), false);
+        }
+        return self::ok($id, array('resultType' => 'complete', 'steps' => $out));
+    }
+
+    /** Replaces every {"$from", "path"} (decoded as objects) by the value it names in an earlier step's data. */
+    private static function resolveFrom($v, array $data)
+    {
+        if (is_array($v)) {
+            foreach ($v as $i => $x) $v[$i] = self::resolveFrom($x, $data);
+            return $v;
+        }
+        if (is_object($v)) {
+            $keys = array_keys(get_object_vars($v));
+            if (count($keys) === 2 && isset($v->{'$from'}, $v->path) && is_string($v->{'$from'}) && is_string($v->path)) {
+                if (!array_key_exists($v->{'$from'}, $data)) throw new \RuntimeException('dcp: step "' . $v->{'$from'} . '" has no result to read');
+                $cur = $data[$v->{'$from'}];
+                if ($v->path !== '') {
+                    if ($v->path[0] !== '/') throw new \RuntimeException('dcp: nothing at "' . $v->path . '"');
+                    foreach (explode('/', substr($v->path, 1)) as $tok) {
+                        $tok = str_replace(array('~1', '~0'), array('/', '~'), $tok);
+                        if (is_object($cur) && property_exists($cur, $tok)) $cur = $cur->{$tok};
+                        elseif (is_array($cur) && ctype_digit($tok) && array_key_exists((int) $tok, $cur)) $cur = $cur[(int) $tok];
+                        else throw new \RuntimeException('dcp: nothing at "' . $v->path . '" in step "' . $v->{'$from'} . '"');
+                    }
+                }
+                return $cur;
+            }
+            foreach ($keys as $k) $v->{$k} = self::resolveFrom($v->{$k}, $data);
+        }
+        return $v;
     }
 }

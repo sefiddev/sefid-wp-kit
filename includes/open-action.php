@@ -196,6 +196,23 @@ function sefid_oa_server() {
             return false;
         },
         'tools' => sefid_oa_tools(),
+        // 3.6.0 (Sefid decision 0251): DCP 1.0's fast path; a keyed call runs once and a retry gets the first answer,
+        // kept a day (the answer of an order holds no secret: an order number and a pay link)
+        'kept' => function ($key, $value = null, $ttl = 0) {
+            $k = 'sefid_oa_k_' . md5($key);
+            if ($value === null) { $v = get_transient($k); return is_array($v) ? $v : null; }
+            set_transient($k, $value, max(60, (int) $ttl));
+            return null;
+        },
+        // 3.6.0 (Sefid decision 0251): the document is signed once a day, not on every request, so its ETag stays the
+        // same and an agent that has it gets 304 (0.3 kB in place of 9 kB; a post-quantum signature saved per request)
+        'docCache' => function ($key, $make) {
+            $t = get_transient('sefid_' . $key);
+            if (is_string($t) && $t !== '') return $t;
+            $t = (string) $make();
+            set_transient('sefid_' . $key, $t, DAY_IN_SECONDS);
+            return $t;
+        },
     ));
     return $srv;
 }
@@ -210,7 +227,11 @@ function sefid_oa_send($out) {
 }
 
 function sefid_oa_serve_discovery() {
-    sefid_oa_send(array(200, array('Content-Type' => 'application/json', 'Cache-Control' => 'public, max-age=3600', 'Access-Control-Allow-Origin' => '*'), sefid_oa_server()->discovery()));
+    // 3.6.0: with its ETag, and 304 when the agent names it (If-None-Match)
+    $inm = isset($_SERVER['HTTP_IF_NONE_MATCH']) ? (string) wp_unslash($_SERVER['HTTP_IF_NONE_MATCH']) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- only compared with our own tag, never stored or shown
+    list($status, $headers, $body) = sefid_oa_server()->discoveryResponse($inm);
+    $headers['Access-Control-Allow-Origin'] = '*';
+    sefid_oa_send(array($status, $headers, $body));
 }
 
 add_action('rest_api_init', function () {

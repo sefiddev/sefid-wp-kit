@@ -1,5 +1,5 @@
 <?php
-// Vendored from github.com/sefiddev/open-action-protocol php/src/Crypto.php, sha256 72175dcbf918cf5fec8a8270958c0376523e9cb8c0d67a36fdc66a6f417c6190. Do not edit here.
+// Vendored from github.com/sefiddev/open-action-protocol php/src/Crypto.php, sha256 9e04661f83b60126574bace5d9c02729b4b7094777e4a84530600c507e748b2d. Do not edit here.
 /**
  * Open Action security (spec §4) in PHP: hybrid identities (Ed25519 from PHP's sodium + ML-DSA-65), hybrid sessions
  * (X25519 + ML-KEM-768, HKDF-SHA-384, AES-256-GCM), the downgrade guard and replay protection. Same wire as the Go
@@ -111,6 +111,60 @@ final class Crypto
         $sig = $self->sign('session', $sid . $transcript);
         // the business sends with b->a and receives with a->b
         return array(new Session($sid, $expires, $ba, $ab), array('sid' => $sid, 'expires' => $expires, 'sig' => $sig));
+    }
+
+    /**
+     * The business's side of dcp/hello (spec §13.1), the same derivation as the Go SDK's oacrypto/hello.go:
+     *   secret0 = X25519(S_x, e_x) || ss(ct)   prk0 = Extract(salt = nonce, secret0)   th0 = SHA-384(the signed hello)
+     *   secret1 = X25519(f, e_x) || ss(ct2)    prk1 = Extract(salt = prk0, secret1)    th1 = SHA-384(th0 || {x25519, mlkem, expires})
+     * $raw is the hello JSON as received; $agent its signing key.
+     * @return array{0:Session,1:Session,2:array} the session, the first flight's one-way session, the answer
+     */
+    public static function acceptHello(KemKey $kem, $raw, PublicIdentity $agent, $mustHybrid, $now = null)
+    {
+        $now = $now === null ? time() : $now;
+        $req = json_decode($raw, true);
+        if (!is_array($req)) throw new OAError('open', 'bad hello');
+        if (abs($now - (int) ($req['time'] ?? 0)) > self::MAX_SKEW) throw new OAError('stale', 'time too far off');
+        $signed = Canon::without($raw, 'sig');
+        $agent->verify('hello', $signed, (string) ($req['sig'] ?? ''));
+        $alg = (string) ($req['alg'] ?? '');
+        if ($alg === self::KEM_CLASSIC && $mustHybrid) throw new OAError('downgrade', 'classic hello refused, both sides can do post-quantum');
+        $ex = self::unb64((string) ($req['x25519'] ?? ''));
+        if (strlen($ex) !== 32) throw new OAError('open', 'bad x25519');
+        $secret0 = $kem->shared($ex);
+        $f = random_bytes(32);
+        $secret1 = sodium_crypto_scalarmult($f, $ex);
+        $part = array('x25519' => self::b64(sodium_crypto_scalarmult_base($f)), 'expires' => $now + self::SESSION_MAX_AGE);
+        if ($alg === self::KEM_HYBRID) {
+            $secret0 .= $kem->decapsulate(self::unb64((string) ($req['mlkem'] ?? '')));
+            $ek = self::unb64((string) ($req['ek'] ?? ''));
+            if (strlen($ek) !== 1184) throw new OAError('open', 'bad ek');
+            try {
+                $enc = \ParagonIE\PQCrypto\MLKem768::encapsulate(new \ParagonIE\PQCrypto\MLKem768\EncapsulationKey($ek));
+            } catch (\Throwable $e) {
+                throw new OAError('open', 'hello does not open');
+            }
+            $secret1 .= $enc['sharedKey'];
+            $part['mlkem'] = self::b64($enc['ciphertext']);
+        } elseif ($alg !== self::KEM_CLASSIC || !empty($req['mlkem']) || !empty($req['ek'])) {
+            throw new OAError('open', 'unknown kem alg');
+        }
+        $nonce = self::unb64((string) ($req['nonce'] ?? ''));
+        if (strlen($nonce) !== 32) throw new OAError('open', 'bad nonce');
+        $th0 = hash('sha384', $signed, true);
+        $prk0 = self::hkdfExtract($nonce, $secret0);
+        // the first flight: the business only receives under it; nothing is ever sent back under its keys
+        $early = new Session(self::b64(self::hkdfExpand($prk0, 'dcp1 early sid' . $th0, 16)), $now + 2 * self::MAX_SKEW,
+            self::hkdfExpand($prk0, 'dcp1 early unused' . $th0, 32), self::hkdfExpand($prk0, 'dcp1 early' . $th0, 32));
+        $th1 = hash('sha384', $th0 . Canon::text(json_encode($part, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)), true);
+        $prk1 = self::hkdfExtract($prk0, $secret1);
+        $sid = self::b64(self::hkdfExpand($prk1, 'dcp1 sid' . $th1, 16));
+        $ab = self::hkdfExpand($prk1, 'dcp1 a->b' . $th1, 32);
+        $ba = self::hkdfExpand($prk1, 'dcp1 b->a' . $th1, 32);
+        $confirm = self::hkdfExpand($prk1, 'dcp1 confirm' . $th1, 32);
+        // the business sends with b->a and receives with a->b
+        return array(new Session($sid, $part['expires'], $ba, $ab), $early, $part + array('sid' => $sid, 'confirm' => self::b64($confirm)));
     }
 }
 
