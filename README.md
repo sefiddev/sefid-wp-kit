@@ -30,7 +30,6 @@ Your shop publishes a signed document at `/.well-known/open-action.json` and ans
 - **Sealed, post-quantum.** Every message between your shop and an agent is encrypted and authenticated beyond TLS, with a hybrid X25519 + ML-KEM-768 handshake and Ed25519 + ML-DSA-65 signatures. Your keys stay on your server; the agent's key is pinned on first contact, and a change of key is taken only when the old key vouches for it.
 - **Nothing kept per agent.** An agent carries its session as a sealed ticket; the ticket keys are random, one per hour, and erased after two days. Reads are not remembered; orders and new addresses run once, even when retried, and only with an idempotency key.
 - **The customer decides.** An agent acts only for a customer signed in at your shop, may be limited to reading orders, and can be cut off. No card or payment detail ever passes through an agent: the customer pays on your own checkout page.
-- **Light.** On a one-vCPU WooCommerce host, a day of a million agent operations costs 16.6 CPU hours with DCP ([measured](https://github.com/sefiddev/dcp#lightness-on-a-cheap-woocommerce-host)).
 - Product sync to Sefid is signed with HMAC-SHA256; the secret key never reaches the browser. All outbound calls are non-blocking, with a circuit breaker. Uninstalling removes every option and key the plugin made.
 
 Not on WordPress? Any store can speak DCP with the Go, TypeScript or PHP SDK: [sefiddev/dcp](https://github.com/sefiddev/dcp).
