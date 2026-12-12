@@ -1,5 +1,5 @@
 <?php
-// Vendored from github.com/sefiddev/open-action-protocol php/src/Crypto.php, sha256 83a07dc4aa58eb691248167027661a0faec0e429b790beb0990972e41a15ebb9. Do not edit here.
+// Vendored from github.com/sefiddev/open-action-protocol php/src/Crypto.php, sha256 c953839f68f03e81ef6e72c79a72555a9e94d5f6c3a62f741857bd492474254a. Do not edit here.
 /**
  * Open Action security (spec §4) in PHP: hybrid identities (Ed25519 from PHP's sodium + ML-DSA-65), hybrid sessions
  * (X25519 + ML-KEM-768, HKDF-SHA-384, AES-256-GCM), the downgrade guard and replay protection. Same wire as the Go
@@ -229,6 +229,18 @@ final class Identity
         return new PublicIdentity(Crypto::SIGN_HYBRID, $ed, $this->ml()['verificationKey']->bytes());
     }
 
+    /** The Ed25519 public half, without making the ML-DSA key (decision 0257: the standard road signs with Ed25519). */
+    public function ed25519Public()
+    {
+        return sodium_crypto_sign_publickey($this->ed);
+    }
+
+    /** Signs bytes with the Ed25519 half, as RFC 9421 and JWS ask (no DCP purpose prefix). */
+    public function ed25519Sign($bytes)
+    {
+        return sodium_crypto_sign_detached($bytes, sodium_crypto_sign_secretkey($this->ed));
+    }
+
     public function sign($purpose, $payload)
     {
         $msg = Crypto::signedMessage($purpose, $payload);
@@ -273,6 +285,12 @@ final class PublicIdentity
     public function encode()
     {
         return Crypto::b64($this->ed . ($this->ml === null ? '' : $this->ml));
+    }
+
+    /** The Ed25519 half (decision 0257). */
+    public function ed25519()
+    {
+        return $this->ed;
     }
 
     /** A hybrid key accepts only a hybrid signature with both halves valid (spec §4.4). */

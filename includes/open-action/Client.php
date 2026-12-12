@@ -1,5 +1,5 @@
 <?php
-// Vendored from github.com/sefiddev/open-action-protocol php/src/Client.php, sha256 0b270253bba3a1e3330f4df8a1ad8e8c776d0e253a73b1e9e629de789755e3d3. Do not edit here.
+// Vendored from github.com/sefiddev/open-action-protocol php/src/Client.php, sha256 b5296a6ff210e2722fa7a27974fb4d7d290aab615835d18697966240447ea8a8. Do not edit here.
 /**
  * An Open Action agent in PHP (spec §3.1, two ways): a business uses it to call another party's endpoint, for example
  * a shop telling its assistant that a payment went through. Discovery with pinning, the hybrid handshake (classic on
@@ -20,7 +20,7 @@ final class Client
      * Options: identity (Identity), agentURL (this party's own discovery document), pq, http (callable method, url,
      * headers, body => [status, headers lower-case, body]), pinGet (callable url => ['alg','pub'] or null), pinSet
      * (callable url, key), sessionGet (callable url => stored session array or null), sessionPut (callable url, array),
-     * clientName.
+     * clientName, road ('sealed' keeps the sealed session; by default the standard road when the other side offers it).
      */
     public function __construct(array $o)
     {
@@ -138,6 +138,16 @@ final class Client
         $doc = $this->discover($docURL);
         $body = $this->request('tools/call', array('name' => $tool, 'arguments' => (object) $args, '_meta' => (object) $meta));
         $path = (string) parse_url($doc['endpoint'], PHP_URL_PATH);
+        if (($this->o['road'] ?? '') !== 'sealed' && ($doc['signatures'] ?? '') === Sig::PROFILE) {
+            // the standard road (decision 0257): RFC 9421 signed as this party, over TLS, answered in plain JSON
+            $host = (string) parse_url($doc['endpoint'], PHP_URL_HOST);
+            $port = parse_url($doc['endpoint'], PHP_URL_PORT);
+            $h = Sig::sign($this->o['identity'], $this->o['agentURL'], 'POST', $port ? $host . ':' . $port : $host, $path === '' ? '/' : $path, $body);
+            $h['content-type'] = 'application/json';
+            $h['mcp-protocol-version'] = Protocol::MCP_VERSION;
+            list(, , $out) = $this->post($doc, $h, $body);
+            return self::decode($out);
+        }
         for ($attempt = 0; $attempt < 2; $attempt++) {
             $sess = $this->session($doc, $docURL, $attempt > 0);
             $m = $sess->seal('POST', $path, $body);

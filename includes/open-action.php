@@ -19,6 +19,7 @@ if (!defined('ABSPATH')) {
 require_once __DIR__ . '/open-action/Canon.php';
 require_once __DIR__ . '/open-action/Crypto.php';
 require_once __DIR__ . '/open-action/Server.php';
+require_once __DIR__ . '/open-action/Sig.php'; // the standard road: RFC 9421 and JWS (decision 0257)
 
 // the post-quantum library, only where it can run, and only if no other plugin loaded it first
 if (PHP_VERSION_ID >= 80100 && PHP_INT_SIZE === 8) {

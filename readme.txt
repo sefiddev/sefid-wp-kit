@@ -4,7 +4,7 @@ Tags: chatbot, ai assistant, woocommerce, live chat, product search
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 3.10.0
+Stable tag: 3.11.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -87,6 +87,9 @@ No. The widget is a single asynchronous script, and every call to Sefid is fire-
 Every option, transient and scheduled task the plugin created is removed. Nothing is left behind in your database.
 
 == Changelog ==
+
+= 3.11.0 =
+* Security on the standard road (DCP, Team Sefid decision 0257): Sefid's calls are signed with RFC 9421 HTTP Message Signatures (Ed25519), the way UCP and Web Bot Auth sign, and travel over the site's own TLS; the shop's key is published as a JWK. The person's identity, the quote and the receipt are JWS. No session and no ticket is kept for an agent. The sealed road of earlier versions still answers, so nothing stops working while Sefid moves.
 
 = 3.10.0 =
 * Security (DCP, Team Sefid decision 0256): the ticket keys that let Sefid carry its session are random, one per hour, kept as one small option and erased after two days, so a key leaked later opens no recorded traffic. An order and a new address are taken only with an idempotency key, and two copies of one order arriving together run once. JSON that two programs could read differently is refused. At most 30 handshakes a minute from one agent, counted before any post-quantum check. The shop's key can change without asking anyone: the old key vouches for the new one for a week.
