@@ -4,7 +4,7 @@ Tags: chatbot, ai assistant, woocommerce, live chat, product search
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 3.8.0
+Stable tag: 3.9.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -87,6 +87,10 @@ No. The widget is a single asynchronous script, and every call to Sefid is fire-
 Every option, transient and scheduled task the plugin created is removed. Nothing is left behind in your database.
 
 == Changelog ==
+
+= 3.9.0 =
+* Your shop keeps no session and no sign-in for agents any more. An agent carries its own session as a sealed ticket that only your shop can open, and a signed-in buyer comes back as a sealed reference; nothing is written to your database for either.
+* Searches, product views and order look-ups write nothing at all: only a request that changes something is remembered, for a few minutes, so that it can never run twice.
 
 = 3.8.0 =
 * Lighter on a small host. DCP's replay guard keeps each message's one-time number in a narrow table of its own and clears it after a few minutes, instead of two rows in the options table every page reads (about two million rows a day at a million requests). The post-quantum signing key is made only when something is signed, not on every request. Answers inside a sealed session no longer carry a second, text copy of their data.

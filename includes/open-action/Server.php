@@ -1,5 +1,5 @@
 <?php
-// Vendored from github.com/sefiddev/open-action-protocol php/src/Server.php, sha256 9a7fa911f738607e4c001569f0dc169394b354d017e53b15b35cc658edb5f7d2. Do not edit here.
+// Vendored from github.com/sefiddev/open-action-protocol php/src/Server.php, sha256 4146fb7f389fe123e5486cac58a074bbd00dc93e2b16bf19ed6cb9a3b9294ac7. Do not edit here.
 /**
  * An Open Action business endpoint in PHP (spec §3 to §10 over MCP 2026-07-28), free of any framework: give it the
  * request (method, path, headers, body) and send back the [status, headers, body] it returns. WordPress, Laravel or
@@ -147,6 +147,10 @@ final class Server
 {
     private $o;
     private $tools = array();
+    /** §4.8: this request's agent carries its session (OA-Tickets: 1), and the ticket made for it */
+    private $wantTicket = false;
+    private $ticketOut = '';
+    private $tickets = null;
     private $docText;
     private $pq;
 
@@ -167,6 +171,7 @@ final class Server
         $this->o = $o;
         $this->pq = $o['pq'] ?? 'preferred';
         foreach ($o['tools'] as $t) $this->tools[$t['name']] = $t;
+        if (($o['legacy'] ?? '') !== 'draft' && isset($o['identity'])) $this->tickets = new Tickets($o['identity']->seed());
     }
 
     /** The signed discovery document to serve at /.well-known/open-action.json (made once per request lifetime). */
@@ -259,12 +264,22 @@ final class Server
             if (is_array($probe) && !array_key_exists('id', $probe) && is_string($probe['method'] ?? null) && strpos($probe['method'], 'notifications/') === 0) {
                 return array(202, array(), '');
             }
+            $this->wantTicket = ($headers['oa-tickets'] ?? '') === '1' && $this->tickets !== null;
+            $this->ticketOut = '';
             $out = $this->dispatch($body, null, '', (string) ($headers['mcp-protocol-version'] ?? ''), $path);
             $bad = isset($out['error']) && in_array($out['error']['code'], array(Protocol::E_PARSE, Protocol::E_INVALID_REQUEST, Protocol::E_INVALID_PARAMS, Protocol::E_HEADER_MISMATCH, Protocol::E_UNSUPPORTED_VERSION), true);
-            return self::json($bad ? 400 : 200, $out);
+            $res = self::json($bad ? 400 : 200, $out);
+            if ($this->ticketOut !== '') $res[1]['OA-Ticket'] = $this->ticketOut;
+            return $res;
         }
         $sid = (string) ($headers['oa-session'] ?? '');
-        $got = preg_match('/^[A-Za-z0-9_-]{10,40}$/', $sid) ? call_user_func($this->o['sessionGet'], $sid) : null;
+        $got = null;
+        // §4.8: the session the agent carries, opened with today's or yesterday's key; else the one kept here
+        if ($this->tickets !== null && ($tk = (string) ($headers['oa-ticket'] ?? '')) !== '') {
+            $t = $this->tickets->openTicket($tk);
+            if ($t && $t['st']['id'] === $sid) $got = $t;
+        }
+        if (!$got && isset($this->o['sessionGet'])) $got = preg_match('/^[A-Za-z0-9_-]{10,40}$/', $sid) ? call_user_func($this->o['sessionGet'], $sid) : null;
         try {
             if (!$got) throw new OAError('expired', 'unknown');
             $sess = Session::load($got['st']);
@@ -272,7 +287,12 @@ final class Server
             return self::json(200, self::err(null, Protocol::E_SESSION_UNKNOWN, 'session unknown or expired'));
         }
         try {
-            $plain = $sess->open('POST', $path, array('session' => $sid, 'nonce' => (string) ($headers['oa-nonce'] ?? ''), 'time' => (int) ($headers['oa-time'] ?? 0), 'body' => $body), $this->o['seen'] ?? null);
+            $nonce = (string) ($headers['oa-nonce'] ?? '');
+            $plain = $sess->open('POST', $path, array('session' => $sid, 'nonce' => $nonce, 'time' => (int) ($headers['oa-time'] ?? 0), 'body' => $body), null);
+            // §4.5: a message that changes anything is refused the second time its nonce is seen; one that only reads
+            // is answered again (its answer is sealed to the agent; a replay changes nothing), so a store's reads,
+            // 98% of its day, write nothing
+            if (isset($this->o['seen']) && !$this->readOnly($plain) && call_user_func($this->o['seen'], $sid, $nonce, Crypto::REPLAY_WINDOW)) throw new OAError('replay', 'message seen before');
         } catch (\Throwable $e) {
             $this->log('warning', 'open action: sealed message refused: ' . $e->getMessage());
             return self::json(200, self::err(null, Protocol::E_SESSION_UNKNOWN, 'message refused'));
@@ -300,8 +320,8 @@ final class Server
     {
         $x = array(Protocol::EXTENSION => array('version' => '1', 'profiles' => $this->o['profiles'] ?? array(), 'pq' => $this->pq, 'changes' => false));
         if ($this->full()) {
-            $x[Protocol::EXTENSION]['identityRef'] = isset($this->o['ids']);
-            $x[Protocol::EXTENSION_DCP] = array('version' => '1.0', 'hello' => true, 'idempotency' => true, 'pipeline' => true, 'receipts' => true, 'listen' => false);
+            $x[Protocol::EXTENSION]['identityRef'] = isset($this->o['ids']) || $this->tickets !== null;
+            $x[Protocol::EXTENSION_DCP] = array('version' => '1.0', 'hello' => true, 'idempotency' => true, 'pipeline' => true, 'receipts' => true, 'listen' => false, 'tickets' => $this->tickets !== null);
         }
         return array('tools' => new \stdClass(), 'resources' => new \stdClass(), 'extensions' => $x);
     }
@@ -379,7 +399,7 @@ final class Server
         try {
             $must = Crypto::needHybrid($this->pq, $this->o['identity']->hybrid() && $kem->hybrid(), $a['pq'], $a['hybrid']);
             list($sess, $answer) = Crypto::acceptSession($this->o['identity'], $kem, $raw, $a['sign'], $must);
-            call_user_func($this->o['sessionPut'], $sess->store(), (string) $req['agent']);
+            $this->keepSession($sess, (string) $req['agent']);
             return self::ok($id, $answer);
         } catch (\Throwable $e) {
             $this->log('warning', 'open action: session refused: ' . $e->getMessage());
@@ -406,8 +426,16 @@ final class Server
             // until it expires (the ids option); without it, every call's identity is verified, as in the draft. In pure
             // PHP a hybrid verification is about 10 ms of a small host's vCPU (DCP lightness, 2026-12-12).
             $ids = $this->full() && isset($this->o['ids']) ? $this->o['ids'] : null;
-            if ($ids && is_object($idv) && isset($idv->ref) && count(get_object_vars($idv)) === 1) {
-                $held = call_user_func($ids, $agent . "\0" . (string) $idv->ref);
+            $sealedRefs = $this->full() && $this->tickets !== null;
+            if (is_object($idv) && isset($idv->ref) && count(get_object_vars($idv)) === 1 && ($sealedRefs || $ids)) {
+                $ref = (string) $idv->ref;
+                if ($sealedRefs && strpos($ref, 'r1.') === 0) {
+                    // §4.7.1 with §4.8: the identity this business verified, sealed for this agent; nothing kept here
+                    $cj = $this->tickets->openRef($ref, $agent);
+                    $held = $cj === null ? null : json_decode($cj, true);
+                } else {
+                    $held = $ids ? call_user_func($ids, $agent . "\0" . $ref) : null;
+                }
                 if (!is_array($held) || (int) ($held['exp'] ?? 0) < time()) return self::err($id, Protocol::E_IDENTITY_UNKNOWN, 'identity reference unknown; send the identity');
                 $call['identity'] = $held;
             } else {
@@ -422,9 +450,15 @@ final class Server
                     } catch (\Throwable $e) {
                         return self::ok($id, Protocol::answer(Protocol::needs('signin', 'The sign-in is not valid any more; sign in again.')));
                     }
-                    if ($ids) call_user_func($ids, $agent . "\0" . $ref, $call['identity'], max(1, (int) $call['identity']['exp'] - time()));
+                    if ($ids && !$sealedRefs) call_user_func($ids, $agent . "\0" . $ref, $call['identity'], max(1, (int) $call['identity']['exp'] - time()));
                 }
-                if ($ids) $refOut = $ref;
+                if ($sealedRefs) {
+                    $cl = $call['identity'];
+                    unset($cl['sig']); // verified once here; the 4.4 kB signature need not travel again
+                    $refOut = $this->tickets->sealRef($agent, json_encode($cl, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), (int) $cl['exp']);
+                } elseif ($ids) {
+                    $refOut = $ref;
+                }
             }
         }
         if (($t['meta']['signin'] ?? '') === 'yes' && !$call['identity']) return self::ok($id, Protocol::answer(Protocol::needs('signin', 'Sign in first.')));
@@ -471,6 +505,36 @@ final class Server
         return self::ok($id, $res);
     }
 
+    /** §4.8: the session to its agent as a ticket when it asked for one; kept here too with keepSessions, or when it did not. */
+    private function keepSession($sess, $agent)
+    {
+        if ($this->wantTicket) {
+            $this->ticketOut = $this->tickets->sealTicket($sess->store(), $agent);
+            if (empty($this->o['keepSessions'])) return;
+        }
+        call_user_func($this->o['sessionPut'], $sess->store(), $agent);
+    }
+
+    /** §4.5: whether a sealed request only reads (a tool marked read, a pipeline of them, tools/list, resources, ping). */
+    private function readOnly($plain)
+    {
+        $r = json_decode($plain, true);
+        if (!is_array($r)) return false;
+        $read = function ($name) { $t = $this->tools[(string) $name] ?? null; return $t !== null && !empty($t['meta']['read']); };
+        switch ((string) ($r['method'] ?? '')) {
+            case 'tools/list': case 'resources/list': case 'resources/read': case 'ping':
+                return true;
+            case 'tools/call':
+                return $read($r['params']['name'] ?? '');
+            case 'dcp/pipeline':
+                $steps = $r['params']['steps'] ?? array();
+                if (!is_array($steps) || !$steps) return false;
+                foreach ($steps as $st) if (!$read($st['name'] ?? '')) return false;
+                return true;
+        }
+        return false;
+    }
+
     /** A keyed call's kept result: read with one argument, written with three (the kept option, or this request's memory). */
     private $keptHere = array();
     private function kept($key, $value = null, $ttl = 0)
@@ -504,7 +568,7 @@ final class Server
         if (isset($this->o['seen']) && call_user_func($this->o['seen'], "hello\0" . $agent, (string) ($h['nonce'] ?? ''), 2 * Crypto::MAX_SKEW + 60)) {
             return self::err($id, Protocol::E_REFUSED, 'hello already used');
         }
-        call_user_func($this->o['sessionPut'], $sess->store(), $agent);
+        $this->keepSession($sess, $agent);
         $out = array('answer' => $answer);
         if (isset($sent->params->early) && is_object($sent->params->early)) {
             $e = $sent->params->early;
@@ -542,6 +606,14 @@ final class Server
         $base = is_string($meta->{Protocol::META_IDEMPOTENCY} ?? null) ? $meta->{Protocol::META_IDEMPOTENCY} : '';
         $data = array();
         $out = array();
+        // a keyed pipeline keeps its steps' answers in one place, written after each step (so a pipeline cut halfway
+        // and sent again runs nothing twice): one row for the whole chain, not one per step (DCP lightness, 2026-12-12:
+        // a four-step checkout wrote eight wp_options rows)
+        $pkey = $base !== '' && $this->full() ? 'pipeline' . "\0" . $agent . "\0" . $base : '';
+        $hash = hash('sha256', Protocol::jsonText($sent->params->steps));
+        $kept = $pkey !== '' ? $this->kept($pkey) : null;
+        if (is_array($kept) && ($kept['hash'] ?? '') !== $hash) return self::err($id, Protocol::E_IDEMPOTENCY_CONFLICT, 'this idempotency key was used with another request');
+        if (!is_array($kept)) $kept = array('hash' => $hash, 'steps' => array());
         foreach ($steps as $st) {
             $sid = (string) ($st->id ?? '');
             $name = (string) ($st->name ?? '');
@@ -554,11 +626,22 @@ final class Server
                 break;
             }
             $m = clone $meta;
-            // each step is kept under its own key, so a retried pipeline runs nothing twice
-            if ($base !== '') $m->{Protocol::META_IDEMPOTENCY} = $base . ':' . $sid;
-            $stepText = Protocol::jsonText((object) array('jsonrpc' => '2.0', 'id' => $id, 'method' => 'tools/call', 'params' => (object) array('name' => $name, 'arguments' => $args, '_meta' => $m)));
-            $step = json_decode($stepText, true);
-            $resp = $this->call($id, $step['params'], $stepText, true, $agent);
+            if ($pkey !== '') {
+                unset($m->{Protocol::META_IDEMPOTENCY}); // kept here, for the whole chain
+            } elseif ($base !== '') {
+                $m->{Protocol::META_IDEMPOTENCY} = $base . ':' . $sid; // a draft business keeps each step under its own key
+            }
+            if ($pkey !== '' && isset($kept['steps'][$sid])) {
+                $resp = array('result' => $kept['steps'][$sid]); // this step ran before: its first answer
+            } else {
+                $stepText = Protocol::jsonText((object) array('jsonrpc' => '2.0', 'id' => $id, 'method' => 'tools/call', 'params' => (object) array('name' => $name, 'arguments' => $args, '_meta' => $m)));
+                $step = json_decode($stepText, true);
+                $resp = $this->call($id, $step['params'], $stepText, true, $agent);
+                if ($pkey !== '' && !isset($resp['error']) && ($resp['result']['structuredContent']['status'] ?? '') !== 'refused') {
+                    $kept['steps'][$sid] = $resp['result'];
+                    $this->kept($pkey, $kept, Protocol::IDEMPOTENCY_LIFE);
+                }
+            }
             if (isset($resp['error'])) {
                 $out[] = array('id' => $sid, 'error' => $resp['error']);
                 break;

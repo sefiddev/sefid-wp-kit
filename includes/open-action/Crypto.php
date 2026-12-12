@@ -1,5 +1,5 @@
 <?php
-// Vendored from github.com/sefiddev/open-action-protocol php/src/Crypto.php, sha256 201007540776cb54185f167cd07f652c309c7fe1cfe732c0091bda419c256879. Do not edit here.
+// Vendored from github.com/sefiddev/open-action-protocol php/src/Crypto.php, sha256 711d9e43df31cf5fb37d1e4980074eb1758134d40cc89c748c44db3bab52b368. Do not edit here.
 /**
  * Open Action security (spec §4) in PHP: hybrid identities (Ed25519 from PHP's sodium + ML-DSA-65), hybrid sessions
  * (X25519 + ML-KEM-768, HKDF-SHA-384, AES-256-GCM), the downgrade guard and replay protection. Same wire as the Go
@@ -415,5 +415,85 @@ final class Session
         if ($plain === false) throw new OAError('open', 'message does not open');
         if ($seen !== null && call_user_func($seen, $this->id, (string) $m['nonce'], Crypto::REPLAY_WINDOW)) throw new OAError('replay', 'message seen before');
         return $plain;
+    }
+}
+
+/**
+ * Session tickets and sealed references (spec §4.8, §4.7.1): a business that keeps nothing per agent. The session's
+ * state travels with its agent, sealed with AES-256-GCM under a key derived each day from the business's identity seed;
+ * any instance holding the same identity opens it. The same wire form as the Go SDK's oacrypto.Tickets:
+ * "t1.<day>.<base64url(nonce || ciphertext || tag)>", a reference "r1.…"; today's key and yesterday's are taken.
+ */
+final class Tickets
+{
+    private $seed;
+    private $keys = array();
+
+    public function __construct($seed)
+    {
+        $this->seed = (string) $seed;
+    }
+
+    private static function day($now)
+    {
+        return intdiv((int) $now, 86400);
+    }
+
+    private function key($day)
+    {
+        if (!isset($this->keys[$day])) $this->keys = array($day => hash_hkdf('sha256', $this->seed, 32, 'day:' . $day, 'dcp1 ticket'));
+        return $this->keys[$day];
+    }
+
+    private function seal($kind, array $body, $now)
+    {
+        $day = self::day($now);
+        $nonce = random_bytes(12);
+        $tag = '';
+        $ct = openssl_encrypt(json_encode($body, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), 'aes-256-gcm', $this->key($day), OPENSSL_RAW_DATA, $nonce, $tag, 'dcp1 ' . $kind . "\n" . $day, 16);
+        return $kind . '.' . $day . '.' . Crypto::b64($nonce . $ct . $tag);
+    }
+
+    private function open($kind, $s, $now)
+    {
+        $parts = explode('.', (string) $s, 3);
+        if (count($parts) !== 3 || $parts[0] !== $kind || strlen($s) > 4096 || !ctype_digit($parts[1])) return null;
+        $day = (int) $parts[1];
+        if ($day !== self::day($now) && $day !== self::day($now) - 1) return null;
+        $raw = Crypto::unb64($parts[2]);
+        if (strlen($raw) < 28) return null;
+        $plain = openssl_decrypt(substr($raw, 12, -16), 'aes-256-gcm', $this->key($day), OPENSSL_RAW_DATA, substr($raw, 0, 12), substr($raw, -16), 'dcp1 ' . $kind . "\n" . $parts[1]);
+        if ($plain === false) return null;
+        $b = json_decode($plain, true);
+        if (!is_array($b) || (int) ($b['exp'] ?? 0) <= $now) return null;
+        return $b;
+    }
+
+    /** The session's state for its agent to carry. */
+    public function sealTicket(array $st, $agent, $now = null)
+    {
+        return $this->seal('t1', array('agent' => (string) $agent, 'exp' => (int) $st['expires'], 'id' => (string) $st['id'], 'recv' => (string) $st['recv'], 'send' => (string) $st['send']), $now === null ? time() : $now);
+    }
+
+    /** array('st' => stored session, 'agent' => url), or null. */
+    public function openTicket($s, $now = null)
+    {
+        $b = $this->open('t1', $s, $now === null ? time() : $now);
+        if (!$b || empty($b['id'])) return null;
+        return array('st' => array('id' => (string) $b['id'], 'expires' => (int) $b['exp'], 'send' => (string) $b['send'], 'recv' => (string) $b['recv']), 'agent' => (string) $b['agent']);
+    }
+
+    /** A verified identity (its claims, without the signature) sealed for the agent that presented it. */
+    public function sealRef($agent, $claimsJson, $exp, $now = null)
+    {
+        return $this->seal('r1', array('agent' => (string) $agent, 'claims' => (string) $claimsJson, 'exp' => (int) $exp), $now === null ? time() : $now);
+    }
+
+    /** The claims JSON a reference seals, when it was sealed for this agent; null otherwise. */
+    public function openRef($s, $agent, $now = null)
+    {
+        $b = $this->open('r1', $s, $now === null ? time() : $now);
+        if (!$b || ($b['agent'] ?? '') !== (string) $agent || empty($b['claims'])) return null;
+        return (string) $b['claims'];
     }
 }

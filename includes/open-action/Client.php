@@ -1,5 +1,5 @@
 <?php
-// Vendored from github.com/sefiddev/open-action-protocol php/src/Client.php, sha256 8a335e62f76c34804234dcf59f97fa998fde2a39fef5ef0f4ed8e2a323ba555b. Do not edit here.
+// Vendored from github.com/sefiddev/open-action-protocol php/src/Client.php, sha256 0b270253bba3a1e3330f4df8a1ad8e8c776d0e253a73b1e9e629de789755e3d3. Do not edit here.
 /**
  * An Open Action agent in PHP (spec §3.1, two ways): a business uses it to call another party's endpoint, for example
  * a shop telling its assistant that a payment went through. Discovery with pinning, the hybrid handshake (classic on
@@ -11,6 +11,8 @@ namespace SefidDev\OpenAction;
 
 final class Client
 {
+    /** §4.8: each site's session ticket, when it gave one */
+    private $tickets = array();
     private $o;
     private $sites = array();
 
@@ -90,7 +92,8 @@ final class Client
         }
         $signed = Canon::text(Protocol::jsonText($req));
         $req['sig'] = $this->o['identity']->sign('session', $signed);
-        list(, , $text) = $this->post($doc, array('content-type' => 'application/json', 'mcp-protocol-version' => Protocol::MCP_VERSION, 'mcp-method' => 'oa/session.open'), $this->request('oa/session.open', $req));
+        // §4.8: this client carries its session, so the business keeps none
+        list(, $rh, $text) = $this->post($doc, array('content-type' => 'application/json', 'mcp-protocol-version' => Protocol::MCP_VERSION, 'mcp-method' => 'oa/session.open', 'oa-tickets' => '1'), $this->request('oa/session.open', $req));
         try {
             $ans = self::decode($text);
         } catch (\Throwable $e) {
@@ -103,7 +106,8 @@ final class Client
         if (($ans['sid'] ?? '') !== $sid) throw new OAError('bad-signature', 'session id differs');
         PublicIdentity::parse($k['alg'], $k['pub'])->verify('session', $sid . $transcript, (string) ($ans['sig'] ?? ''));
         $sess = new Session($sid, min((int) $ans['expires'], time() + Crypto::SESSION_MAX_AGE), $ab, $ba);
-        if (isset($this->o['sessionPut'])) call_user_func($this->o['sessionPut'], $docURL, $sess->store());
+        $this->tickets[$docURL] = (string) ($rh['oa-ticket'] ?? '');
+        if (isset($this->o['sessionPut'])) call_user_func($this->o['sessionPut'], $docURL, $sess->store() + array('ticket' => $this->tickets[$docURL]));
         return $sess;
     }
 
@@ -118,6 +122,7 @@ final class Client
             $st = call_user_func($this->o['sessionGet'], $docURL);
             if (is_array($st) && (int) ($st['expires'] ?? 0) - time() > 300) {
                 try {
+                    $this->tickets[$docURL] = (string) ($st['ticket'] ?? '');
                     return Session::load($st);
                 } catch (\Throwable $e) {
                     // a new one below
@@ -136,7 +141,9 @@ final class Client
         for ($attempt = 0; $attempt < 2; $attempt++) {
             $sess = $this->session($doc, $docURL, $attempt > 0);
             $m = $sess->seal('POST', $path, $body);
-            list($status, $h, $out) = $this->post($doc, array('content-type' => Protocol::SEALED_TYPE, 'mcp-protocol-version' => Protocol::MCP_VERSION, 'oa-session' => $m['session'], 'oa-nonce' => $m['nonce'], 'oa-time' => (string) $m['time']), $m['body']);
+            $sh = array('content-type' => Protocol::SEALED_TYPE, 'mcp-protocol-version' => Protocol::MCP_VERSION, 'oa-session' => $m['session'], 'oa-nonce' => $m['nonce'], 'oa-time' => (string) $m['time']);
+            if (($this->tickets[$docURL] ?? '') !== '') $sh['oa-ticket'] = $this->tickets[$docURL];
+            list($status, $h, $out) = $this->post($doc, $sh, $m['body']);
             if (($h['content-type'] ?? '') !== Protocol::SEALED_TYPE) {
                 try {
                     return self::decode($out);
