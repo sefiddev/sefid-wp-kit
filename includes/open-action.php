@@ -170,6 +170,43 @@ function sefid_oa_endpoint() {
     return rest_url('sefid/v1/open-action');
 }
 
+/**
+ * The replay guard (3.8.0, DCP lightness, 2026-12-12): each sealed message's nonce is one 20-byte row of its own table,
+ * written with one INSERT IGNORE (atomic: the second sight of a nonce inserts nothing) and swept once its replay window
+ * has passed. Before, each message wrote a transient and its timeout into wp_options, two rows that stayed until
+ * WordPress's daily clean-up: about two million rows a day at a million sealed requests, on the table every page reads.
+ * Without the table (tests, a host that refused CREATE TABLE) it falls back to the transient as before.
+ */
+function sefid_oa_seen($sid, $nonce, $ttl) {
+    global $wpdb;
+    if (isset($wpdb) && is_object($wpdb) && sefid_oa_seen_table()) {
+        $t = $wpdb->prefix . 'sefid_oa_seen';
+        $now = time();
+        $n = $wpdb->query($wpdb->prepare("INSERT IGNORE INTO {$t} (k, expires) VALUES (UNHEX(%s), %d)", md5($sid . '|' . $nonce), $now + (int) $ttl)); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- the table name is ours
+        if (mt_rand(1, 100) === 1) $wpdb->query($wpdb->prepare("DELETE FROM {$t} WHERE expires < %d LIMIT 2000", $now)); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+        if ($n !== false) return $n === 0;
+    }
+    $key = 'sefid_oa_n_' . md5($sid . '|' . $nonce);
+    if (get_transient($key)) return true;
+    set_transient($key, 1, $ttl);
+    return false;
+}
+
+/** The replay guard's table, made once (its version kept in an autoloaded option, so checking costs no query). */
+function sefid_oa_seen_table() {
+    static $ok = null;
+    if ($ok !== null) return $ok;
+    if ((int) get_option('sefid_oa_seen_v', 0) === 1) return $ok = true;
+    global $wpdb;
+    $t = $wpdb->prefix . 'sefid_oa_seen';
+    $made = $wpdb->query("CREATE TABLE IF NOT EXISTS {$t} (k BINARY(16) NOT NULL PRIMARY KEY, expires INT UNSIGNED NOT NULL, KEY expires (expires)) " . $wpdb->get_charset_collate()); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery.SchemaChange -- our own table, made once
+    if ($made === false) return $ok = false;
+    update_option('sefid_oa_seen_v', 1, true);
+    // the nonce rows the transient guard left behind go now, not at WordPress's next daily clean-up
+    $wpdb->query("DELETE FROM {$wpdb->options} WHERE option_name LIKE '\\_transient\\_sefid\\_oa\\_n\\_%' OR option_name LIKE '\\_transient\\_timeout\\_sefid\\_oa\\_n\\_%'"); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+    return $ok = true;
+}
+
 function sefid_oa_server() {
     static $srv = null;
     if ($srv) return $srv;
@@ -190,15 +227,18 @@ function sefid_oa_server() {
         'agents' => 'sefid_oa_agent',
         'sessionGet' => function ($sid) { $v = get_transient('sefid_oa_s_' . $sid); return is_array($v) ? $v : null; },
         'sessionPut' => function ($st, $agent) { set_transient('sefid_oa_s_' . $st['id'], array('st' => $st, 'agent' => $agent), max(60, $st['expires'] - time())); },
-        'seen' => function ($sid, $nonce, $ttl) {
-            $key = 'sefid_oa_n_' . md5($sid . '|' . $nonce);
-            if (get_transient($key)) return true;
-            set_transient($key, 1, $ttl);
-            return false;
-        },
+        'seen' => 'sefid_oa_seen',
         'tools' => sefid_oa_tools(),
         // 3.6.0 (Sefid decision 0251): DCP 1.0's fast path; a keyed call runs once and a retry gets the first answer,
         // kept a day (the answer of an order holds no secret: an order number and a pay link)
+        // 3.8.0 (§4.7.1): a verified identity held by its reference until it expires (at most five minutes), so a
+        // buyer's hybrid signature is verified once, not on every call
+        'ids' => function ($key, $value = null, $ttl = 0) {
+            $k = 'sefid_oa_i_' . md5($key);
+            if ($value === null) { $v = get_transient($k); return is_array($v) ? $v : null; }
+            set_transient($k, $value, max(1, (int) $ttl));
+            return null;
+        },
         'kept' => function ($key, $value = null, $ttl = 0) {
             $k = 'sefid_oa_k_' . md5($key);
             if ($value === null) { $v = get_transient($k); return is_array($v) ? $v : null; }

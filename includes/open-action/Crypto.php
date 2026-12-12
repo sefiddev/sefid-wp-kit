@@ -1,5 +1,5 @@
 <?php
-// Vendored from github.com/sefiddev/open-action-protocol php/src/Crypto.php, sha256 9e04661f83b60126574bace5d9c02729b4b7094777e4a84530600c507e748b2d. Do not edit here.
+// Vendored from github.com/sefiddev/open-action-protocol php/src/Crypto.php, sha256 201007540776cb54185f167cd07f652c309c7fe1cfe732c0091bda419c256879. Do not edit here.
 /**
  * Open Action security (spec §4) in PHP: hybrid identities (Ed25519 from PHP's sodium + ML-DSA-65), hybrid sessions
  * (X25519 + ML-KEM-768, HKDF-SHA-384, AES-256-GCM), the downgrade guard and replay protection. Same wire as the Go
@@ -185,7 +185,7 @@ final class Identity
     private $ed;
     private $edSeed;
     private $mlSeed;
-    private $ml; // array{signingKey, verificationKey} or null
+    private $ml; // array{signingKey, verificationKey}, made from the seed the first time it is needed
 
     public function __construct($seed)
     {
@@ -195,8 +195,16 @@ final class Identity
         if (strlen($seed) === 64) {
             if (!Crypto::pqAvailable()) throw new \RuntimeException('open action: this PHP cannot use a hybrid identity');
             $this->mlSeed = substr($seed, 32);
-            $this->ml = (new \ParagonIE\PQCrypto\MLDSA65())->keyFromSeed($this->mlSeed);
         }
+    }
+
+    /** The ML-DSA-65 key pair, made from its seed once and only when something is signed or the public key is
+     *  published: about 10 ms of pure PHP on a small host's vCPU, which every request paid before (DCP lightness,
+     *  2026-12-12), though a sealed call with an open session signs nothing. */
+    private function ml()
+    {
+        if ($this->ml === null && $this->mlSeed !== null) $this->ml = (new \ParagonIE\PQCrypto\MLDSA65())->keyFromSeed($this->mlSeed);
+        return $this->ml;
     }
 
     public static function generate($hybrid = true)
@@ -211,22 +219,22 @@ final class Identity
 
     public function hybrid()
     {
-        return $this->ml !== null;
+        return $this->mlSeed !== null;
     }
 
     public function publicKey()
     {
         $ed = sodium_crypto_sign_publickey($this->ed);
-        if ($this->ml === null) return new PublicIdentity(Crypto::SIGN_CLASSIC, $ed, null);
-        return new PublicIdentity(Crypto::SIGN_HYBRID, $ed, $this->ml['verificationKey']->bytes());
+        if ($this->mlSeed === null) return new PublicIdentity(Crypto::SIGN_CLASSIC, $ed, null);
+        return new PublicIdentity(Crypto::SIGN_HYBRID, $ed, $this->ml()['verificationKey']->bytes());
     }
 
     public function sign($purpose, $payload)
     {
         $msg = Crypto::signedMessage($purpose, $payload);
         $edSig = sodium_crypto_sign_detached($msg, sodium_crypto_sign_secretkey($this->ed));
-        if ($this->ml === null) return 'oa1c.' . Crypto::b64($edSig);
-        return 'oa1.' . Crypto::b64($edSig) . '.' . Crypto::b64($this->ml['signingKey']->sign($msg, Crypto::CONTEXT)->bytes());
+        if ($this->mlSeed === null) return 'oa1c.' . Crypto::b64($edSig);
+        return 'oa1.' . Crypto::b64($edSig) . '.' . Crypto::b64($this->ml()['signingKey']->sign($msg, Crypto::CONTEXT)->bytes());
     }
 }
 

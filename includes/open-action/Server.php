@@ -1,5 +1,5 @@
 <?php
-// Vendored from github.com/sefiddev/open-action-protocol php/src/Server.php, sha256 da817f2a2e95b4e785b6b907969df9dc277000aa44a00d656dcb642ba65f0370. Do not edit here.
+// Vendored from github.com/sefiddev/open-action-protocol php/src/Server.php, sha256 9a7fa911f738607e4c001569f0dc169394b354d017e53b15b35cc658edb5f7d2. Do not edit here.
 /**
  * An Open Action business endpoint in PHP (spec §3 to §10 over MCP 2026-07-28), free of any framework: give it the
  * request (method, path, headers, body) and send back the [status, headers, body] it returns. WordPress, Laravel or
@@ -36,6 +36,7 @@ final class Protocol
     const EXTENSION_DCP = 'io.github.sefiddev/dcp';
     const META_IDEMPOTENCY = 'io.github.sefiddev/dcp-idempotency';
     const META_RECEIPT = 'io.github.sefiddev/dcp-receipt';
+    const E_IDENTITY_UNKNOWN = -32013;
     const E_IDEMPOTENCY_CONFLICT = -32014;
     const E_EARLY_REFUSED = -32015;
     const IDEMPOTENCY_LIFE = 86400;
@@ -156,7 +157,8 @@ final class Server
      * seen (callable sid, nonce, ttl => bool), tools (list of ['name', 'meta', 'handle' => callable(array $call):
      * array result, 'description'?, 'inputSchema'?]), allowOrigins (list), log (callable level, message), legacy ('draft':
      * the Open Action draft only, no §13), kept (callable key, value = null, ttl = 0: the result of a keyed call,
-     * read with one argument and written with three; a WordPress transient), docCache
+     * read with one argument and written with three; a WordPress transient), ids (the same shape: a verified
+     * identity held by its reference until it expires, §4.7.1; without it every call's identity is verified), docCache
      * (callable key, callable make => string: keeps the signed document between requests, so it is signed once and its
      * ETag stays the same; a WordPress transient, APCu, a file).
      */
@@ -297,7 +299,10 @@ final class Server
     private function capabilities()
     {
         $x = array(Protocol::EXTENSION => array('version' => '1', 'profiles' => $this->o['profiles'] ?? array(), 'pq' => $this->pq, 'changes' => false));
-        if ($this->full()) $x[Protocol::EXTENSION_DCP] = array('version' => '1.0', 'hello' => true, 'idempotency' => true, 'pipeline' => true, 'receipts' => true, 'listen' => false);
+        if ($this->full()) {
+            $x[Protocol::EXTENSION]['identityRef'] = isset($this->o['ids']);
+            $x[Protocol::EXTENSION_DCP] = array('version' => '1.0', 'hello' => true, 'idempotency' => true, 'pipeline' => true, 'receipts' => true, 'listen' => false);
+        }
         return array('tools' => new \stdClass(), 'resources' => new \stdClass(), 'extensions' => $x);
     }
 
@@ -396,11 +401,30 @@ final class Server
             if (!$a) return self::err($id, Protocol::E_REFUSED, 'unknown agent');
             // the claims exactly as sent
             $obj = json_decode($text, false);
-            $claimsJson = Protocol::jsonText($obj->params->_meta->{Protocol::META_IDENTITY});
-            try {
-                $call['identity'] = Protocol::verifyClaims($claimsJson, $a['sign'], $this->o['host']);
-            } catch (\Throwable $e) {
-                return self::ok($id, Protocol::answer(Protocol::needs('signin', 'The sign-in is not valid any more; sign in again.')));
+            $idv = $obj->params->_meta->{Protocol::META_IDENTITY};
+            // §4.7.1: a reference to an identity this agent already proved, or the full identity, verified once and held
+            // until it expires (the ids option); without it, every call's identity is verified, as in the draft. In pure
+            // PHP a hybrid verification is about 10 ms of a small host's vCPU (DCP lightness, 2026-12-12).
+            $ids = $this->full() && isset($this->o['ids']) ? $this->o['ids'] : null;
+            if ($ids && is_object($idv) && isset($idv->ref) && count(get_object_vars($idv)) === 1) {
+                $held = call_user_func($ids, $agent . "\0" . (string) $idv->ref);
+                if (!is_array($held) || (int) ($held['exp'] ?? 0) < time()) return self::err($id, Protocol::E_IDENTITY_UNKNOWN, 'identity reference unknown; send the identity');
+                $call['identity'] = $held;
+            } else {
+                $claimsJson = Protocol::jsonText($idv);
+                $ref = Crypto::b64(substr(hash('sha256', $claimsJson, true), 0, 16));
+                $held = $ids ? call_user_func($ids, $agent . "\0" . $ref) : null;
+                if (is_array($held) && (int) ($held['exp'] ?? 0) >= time()) {
+                    $call['identity'] = $held;
+                } else {
+                    try {
+                        $call['identity'] = Protocol::verifyClaims($claimsJson, $a['sign'], $this->o['host']);
+                    } catch (\Throwable $e) {
+                        return self::ok($id, Protocol::answer(Protocol::needs('signin', 'The sign-in is not valid any more; sign in again.')));
+                    }
+                    if ($ids) call_user_func($ids, $agent . "\0" . $ref, $call['identity'], max(1, (int) $call['identity']['exp'] - time()));
+                }
+                if ($ids) $refOut = $ref;
             }
         }
         if (($t['meta']['signin'] ?? '') === 'yes' && !$call['identity']) return self::ok($id, Protocol::answer(Protocol::needs('signin', 'Sign in first.')));
@@ -437,6 +461,13 @@ final class Server
             if (!isset($res['_meta']) || !is_array($res['_meta'])) $res['_meta'] = array();
             $res['_meta'][Protocol::META_RECEIPT] = array('time' => $time, 'sig' => $this->o['identity']->sign('receipt', $body));
         }
+        if (isset($refOut)) {
+            if (!isset($res['_meta']) || !is_array($res['_meta'])) $res['_meta'] = array();
+            $res['_meta'][Protocol::META_IDENTITY] = array('ref' => $refOut);
+        }
+        // only a DCP client reads a sealed answer, and it reads structuredContent: the text copy MCP asks for plain
+        // clients is left out, about half of every read's bytes (spec §4.5; DCP lightness, 2026-12-12)
+        if ($this->full() && $sealed) $res['content'] = array();
         return self::ok($id, $res);
     }
 

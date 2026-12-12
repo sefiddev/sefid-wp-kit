@@ -29,6 +29,11 @@ function sefid_uninstall_cleanup() {
     foreach (array('sefid_kit_sync_batch', 'sefid_kit_sync_retry', 'sefid_wp_kit_sync_batch') as $hook) {
         wp_clear_scheduled_hook($hook);
     }
+
+    // 3.8.0: the replay guard's own table (nonces kept a few minutes) and its version
+    global $wpdb;
+    $wpdb->query("DROP TABLE IF EXISTS {$wpdb->prefix}sefid_oa_seen"); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.SchemaChange,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- our own table
+    delete_option('sefid_oa_seen_v');
 }
 
 if (is_multisite()) {
