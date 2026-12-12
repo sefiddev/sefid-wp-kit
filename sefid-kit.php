@@ -3,7 +3,7 @@
  * Plugin Name: Sefid Kit
  * Plugin URI: https://github.com/sefiddev/sefid-wp-kit
  * Description: Add the Sefid AI assistant to your site: an on-page chat widget, product sync for in-chat search, and order tracking for WooCommerce stores.
- * Version: 3.9.0
+ * Version: 3.10.0
  * Requires at least: 5.8
  * Requires PHP: 7.4
  * Author: sefid.dev
@@ -40,6 +40,8 @@ if (!defined('SEFID_DEFAULT_LOCK_DOMAIN')) define('SEFID_DEFAULT_LOCK_DOMAIN', '
 
 // The live store (products, the customer's orders, cart, addresses, checkout), asked by Sefid with a signature.
 require_once __DIR__ . '/includes/store.php';
+// 3.10.0 (decision 0256, DCP §9.3): delivery options, the signed quote, typed totals and fuller orders
+require_once __DIR__ . '/includes/dcp-commerce.php';
 // Open Action (3.5.0): how Sefid reaches the store ops above, post-quantum first (includes/open-action.php)
 require_once __DIR__ . '/includes/open-action.php';
 // The abilities (WordPress 6.9+): on for every site since 3.3.0 (2026-11-13), after a real WordPress 7.1.3 registered
@@ -67,7 +69,7 @@ define('SEFID_CONN_T', 'sefid_conn_cache');    // connection check result
 define('SEFID_CONN_ERR_T', 'sefid_conn_err');  // last failure reason
 define('SEFID_UPDATE_T', 'sefid_update_info'); // latest-version cache
 
-define('SEFID_VERSION', '3.9.0');
+define('SEFID_VERSION', '3.10.0');
 
 /* ── Settings ─────────────────────────────────────────────────────────── */
 
@@ -1221,6 +1223,8 @@ function sefid_rest_orders_mine($request) {
             'tracking' => sefid_tracking_meta($o),
             'note'     => (string) $o->get_customer_note(),
         );
+        // 3.10.0 (DCP §9.3): status as an open word, typed totals, the order's page, its parcel and its refunds
+        if (function_exists('sefid_dcp_order_extras')) $out[count($out) - 1] += sefid_dcp_order_extras($o);
     }
     return new WP_REST_Response(array('ok' => true, 'orders' => $out), 200);
 }

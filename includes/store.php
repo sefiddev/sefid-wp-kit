@@ -86,7 +86,22 @@ function sefid_store_product($p) {
         'categories'  => $cats,
         'description' => wp_trim_words(wp_strip_all_tags($p->get_short_description() ? $p->get_short_description() : $p->get_description()), 60),
         'variations'  => $vars,
+        // 3.10.0 (DCP §9.3): every image, the first featured; https only
+        'media'       => sefid_store_media($p),
     );
+}
+
+/** A product's images as media@1 (DCP §9.3): the main one first, then the gallery; at most 8, https only. */
+function sefid_store_media($p) {
+    $ids = array_merge(array($p->get_image_id()), (array) $p->get_gallery_image_ids());
+    $out = array();
+    foreach (array_slice(array_values(array_unique(array_filter($ids))), 0, 8) as $id) {
+        $url = wp_get_attachment_image_url($id, 'large');
+        if (!$url || strpos($url, 'https://') !== 0) continue;
+        $alt = (string) get_post_meta($id, '_wp_attachment_image_alt', true);
+        $out[] = array_filter(array('type' => 'image', 'url' => $url, 'alt' => $alt), 'strlen');
+    }
+    return $out;
 }
 
 function sefid_store_products_search($request) {
@@ -105,6 +120,21 @@ function sefid_store_products_search($request) {
 
 function sefid_store_products_get($request) {
     $p = sefid_store_body($request);
+    // 3.10.0 (DCP §9.3): up to 20 at once; duplicates dropped, what was not found named in notFound
+    if (isset($p['ids']) && is_array($p['ids'])) {
+        $ids = array_values(array_unique(array_map('strval', $p['ids'])));
+        if (count($ids) > 20) return sefid_store_no('too_many_ids');
+        $out = array();
+        $missing = array();
+        foreach ($ids as $id) {
+            $prod = wc_get_product(absint(preg_replace('/^live:/', '', $id)));
+            if ($prod && $prod->get_status() !== 'publish') $prod = null;
+            $row = sefid_store_product($prod);
+            if ($row) $out[] = $row;
+            else $missing[] = $id;
+        }
+        return sefid_store_ok(array('products' => $out, 'notFound' => $missing));
+    }
     $prod = wc_get_product(isset($p['id']) ? absint($p['id']) : 0);
     // published products only: a draft, private or pending one is not the shop's to show
     if ($prod && $prod->get_status() !== 'publish') $prod = null;
@@ -137,7 +167,7 @@ function sefid_cart_write($uid, $cart) {
     update_user_meta($uid, sefid_cart_key(), array('cart' => $cart));
 }
 
-function sefid_cart_view($cart) {
+function sefid_cart_view($cart, $uid = 0) {
     $lines = array();
     $total = 0;
     foreach ($cart as $key => $line) {
@@ -149,7 +179,11 @@ function sefid_cart_view($cart) {
         $total += $price * $qty;
         $lines[] = array('lineId' => (string) $key, 'productId' => (string) $line['product_id'], 'name' => $prod->get_name(), 'quantity' => $qty, 'price' => $price, 'total' => $price * $qty);
     }
-    return array('lines' => $lines, 'total' => $total, 'currency' => get_woocommerce_currency());
+    $view = array('lines' => $lines, 'total' => $total, 'currency' => get_woocommerce_currency());
+    // 3.10.0 (DCP §9.3): typed totals; a cart's are estimates (delivery and tax come with the address)
+    if (function_exists('sefid_dcp_totals')) $view['totals'] = sefid_dcp_totals($total, $total);
+    if ($uid && $lines && function_exists('sefid_dcp_cart_coupons')) $view = sefid_dcp_cart_coupons($uid, $view, $total);
+    return $view;
 }
 
 function sefid_store_cart($request) {
@@ -177,9 +211,11 @@ function sefid_store_cart($request) {
         unset($cart[$line]);
     } elseif ($op === 'clear') {
         $cart = array();
+        if (function_exists('sefid_dcp_coupons_clear')) sefid_dcp_coupons_clear($uid);
+        if (!empty($p['reason']) && function_exists('sefid_dcp_clear_reason')) sefid_dcp_clear_reason((string) $p['reason']);
     }
     if ($op !== 'get') sefid_cart_write($uid, $cart);
-    return sefid_store_ok(sefid_cart_view($cart));
+    return sefid_store_ok(sefid_cart_view($cart, $uid));
 }
 
 /* ── Saved addresses: WooCommerce's own billing and shipping, plus extra ones ─ */
@@ -226,8 +262,9 @@ function sefid_store_address_form($request) {
 function sefid_addresses($uid) {
     $c = new WC_Customer($uid);
     $out = array();
-    if ($c->get_shipping_address_1()) $out[] = array('id' => 'shipping', 'label' => __('Shipping address', 'sefid-kit'), 'city' => $c->get_shipping_city(), 'address' => $c->get_shipping_address_1() . ' ' . $c->get_shipping_address_2(), 'postcode' => $c->get_shipping_postcode(), 'recipient' => trim($c->get_shipping_first_name() . ' ' . $c->get_shipping_last_name()));
-    if ($c->get_billing_address_1()) $out[] = array('id' => 'billing', 'label' => __('Billing address', 'sefid-kit'), 'city' => $c->get_billing_city(), 'address' => $c->get_billing_address_1() . ' ' . $c->get_billing_address_2(), 'postcode' => $c->get_billing_postcode(), 'recipient' => trim($c->get_billing_first_name() . ' ' . $c->get_billing_last_name()));
+    // 3.10.0 (BUG-0162): the state and country of WooCommerce's own addresses too, or an order from them lost both
+    if ($c->get_shipping_address_1()) $out[] = array_filter(array('id' => 'shipping', 'label' => __('Shipping address', 'sefid-kit'), 'city' => $c->get_shipping_city(), 'address' => $c->get_shipping_address_1() . ' ' . $c->get_shipping_address_2(), 'postcode' => $c->get_shipping_postcode(), 'region' => $c->get_shipping_state(), 'country' => $c->get_shipping_country(), 'recipient' => trim($c->get_shipping_first_name() . ' ' . $c->get_shipping_last_name())), 'strlen');
+    if ($c->get_billing_address_1()) $out[] = array_filter(array('id' => 'billing', 'label' => __('Billing address', 'sefid-kit'), 'city' => $c->get_billing_city(), 'address' => $c->get_billing_address_1() . ' ' . $c->get_billing_address_2(), 'postcode' => $c->get_billing_postcode(), 'region' => $c->get_billing_state(), 'country' => $c->get_billing_country(), 'recipient' => trim($c->get_billing_first_name() . ' ' . $c->get_billing_last_name())), 'strlen');
     $extra = get_user_meta($uid, '_sefid_addresses', true);
     foreach (is_array($extra) ? $extra : array() as $a) $out[] = $a;
     return $out;
@@ -262,18 +299,21 @@ function sefid_store_addresses($request) {
 
 /* ── Checkout: an order from the cart, its pay page, and the result back to the chat ─ */
 
-function sefid_store_checkout($request) {
-    if (!function_exists('wc_create_order')) return sefid_store_no('woocommerce_inactive');
-    $uid = sefid_store_user($request);
-    if (!$uid) return sefid_store_no('not_signed_in');
-    $p = sefid_store_body($request);
+/**
+ * An order from the customer's cart, built by WooCommerce itself (lines, address, the chosen delivery, coupons, taxes,
+ * fees from other plugins): one builder for a placed order and for a quote's draft (DCP §9.3, 3.10.0), so a quote is
+ * exactly what the order will be. Returns the order, or the reason it could not be built (a half-built one is removed).
+ */
+function sefid_store_build_order($uid, $p, $status = '') {
     $cart = sefid_cart_read($uid);
-    if (!$cart) return sefid_store_no('cart_empty');
+    if (!$cart) return 'cart_empty';
     $addr = null;
     foreach (sefid_addresses($uid) as $a) if ((string) $a['id'] === (string) (isset($p['addressId']) ? $p['addressId'] : '')) $addr = $a;
-    if (!$addr) return sefid_store_no('no_address');
-    $order = wc_create_order(array('customer_id' => $uid, 'created_via' => 'sefid'));
-    if (is_wp_error($order)) return sefid_store_no('order_failed');
+    if (!$addr) return 'no_address';
+    $args = array('customer_id' => $uid, 'created_via' => 'sefid');
+    if ($status !== '') $args['status'] = $status;
+    $order = wc_create_order($args);
+    if (is_wp_error($order)) return 'order_failed';
     foreach ($cart as $line) {
         $prod = wc_get_product(!empty($line['variation_id']) ? $line['variation_id'] : $line['product_id']);
         if ($prod) $order->add_product($prod, max(1, intval($line['quantity'])));
@@ -284,11 +324,13 @@ function sefid_store_checkout($request) {
     if (!empty($addr['country'])) $where['country'] = $addr['country'];
     $order->set_address($where, 'shipping');
     $order->set_address($where, 'billing');
-    if (!empty($p['coupon'])) {
-        $applied = $order->apply_coupon(sanitize_text_field($p['coupon']));
+    // one code as before (v1's coupon), else the codes given, else the cart's own (cart.coupons, 3.10.0)
+    $codes = !empty($p['coupon']) ? array($p['coupon']) : ((isset($p['codes']) && is_array($p['codes'])) ? $p['codes'] : (function_exists('sefid_dcp_coupon_codes') ? sefid_dcp_coupon_codes($uid) : array()));
+    foreach (array_slice($codes, 0, 10) as $code) {
+        $applied = $order->apply_coupon(sanitize_text_field((string) $code));
         if (is_wp_error($applied)) {
             $order->delete(true);
-            return sefid_store_no('coupon_refused');
+            return 'coupon_refused';
         }
     }
     if (!empty($p['options']) && is_array($p['options'])) {
@@ -297,11 +339,47 @@ function sefid_store_checkout($request) {
         if ($note) $order->set_customer_note(implode("\n", $note));
     }
     if (!empty($p['sefidConversation'])) $order->update_meta_data('_sefid_conversation', sanitize_text_field($p['sefidConversation']));
+    // 3.10.0 (DCP §9.3): the delivery the customer chose (delivery.options) becomes the order's shipping line
+    if (!empty($p['delivery']) && function_exists('sefid_dcp_rates')) {
+        $chosen = null;
+        foreach (sefid_dcp_rates(sefid_dcp_package($uid, $addr)) as $rate) if ((string) $rate->get_id() === (string) $p['delivery']) $chosen = $rate;
+        if (!$chosen) {
+            $order->delete(true);
+            return 'delivery_unavailable';
+        }
+        $ship = new WC_Order_Item_Shipping();
+        $ship->set_method_title($chosen->get_label());
+        $ship->set_method_id($chosen->get_method_id());
+        $ship->set_instance_id($chosen->get_instance_id());
+        $ship->set_total($chosen->get_cost());
+        $ship->add_meta_data('_sefid_rate', (string) $chosen->get_id(), true);
+        $order->add_item($ship);
+    }
     $order->calculate_totals();
+    $order->save();
+    return $order;
+}
+
+/** The answer for a placed order: number, total, payment link, typed totals. */
+function sefid_store_placed($order, $p) {
+    $out = array('orderId' => (string) $order->get_order_number(), 'total' => (float) $order->get_total(), 'currency' => $order->get_currency(), 'payUrl' => $order->get_checkout_payment_url());
+    if (function_exists('sefid_dcp_totals')) $out['totals'] = sefid_dcp_totals($order->get_subtotal(), $order->get_total(), array('discount' => $order->get_discount_total(), 'delivery' => $order->get_shipping_total(), 'tax' => $order->get_total_tax()));
+    return $out;
+}
+
+function sefid_store_checkout($request) {
+    if (!function_exists('wc_create_order')) return sefid_store_no('woocommerce_inactive');
+    $uid = sefid_store_user($request);
+    if (!$uid) return sefid_store_no('not_signed_in');
+    $p = sefid_store_body($request);
+    $order = sefid_store_build_order($uid, $p);
+    if (is_string($order)) return sefid_store_no($order);
+    if (function_exists('sefid_dcp_order_marks')) sefid_dcp_order_marks($order, $p);
     $order->update_status('pending');
     $order->save();
     sefid_cart_write($uid, array());
-    return sefid_store_ok(array('orderId' => (string) $order->get_order_number(), 'total' => (float) $order->get_total(), 'currency' => $order->get_currency(), 'payUrl' => $order->get_checkout_payment_url()));
+    if (function_exists('sefid_dcp_coupons_clear')) sefid_dcp_coupons_clear($uid);
+    return sefid_store_ok(sefid_store_placed($order, $p));
 }
 
 /** A checkout Sefid started was paid or failed: the result goes back to that chat. */

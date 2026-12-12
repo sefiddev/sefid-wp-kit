@@ -4,7 +4,7 @@ Tags: chatbot, ai assistant, woocommerce, live chat, product search
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 3.9.0
+Stable tag: 3.10.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -87,6 +87,15 @@ No. The widget is a single asynchronous script, and every call to Sefid is fire-
 Every option, transient and scheduled task the plugin created is removed. Nothing is left behind in your database.
 
 == Changelog ==
+
+= 3.10.0 =
+* Security (DCP, Team Sefid decision 0256): the ticket keys that let Sefid carry its session are random, one per hour, kept as one small option and erased after two days, so a key leaked later opens no recorded traffic. An order and a new address are taken only with an idempotency key, and two copies of one order arriving together run once. JSON that two programs could read differently is refused. At most 30 handshakes a minute from one agent, counted before any post-quantum check. The shop's key can change without asking anyone: the old key vouches for the new one for a week.
+* Delivery choices: the shipping methods WooCommerce has for the cart and the customer's address, with their cost; the chosen one becomes the order's shipping line (orders had none before).
+* A signed quote: WooCommerce builds the order as a draft (coupons, taxes, fees, delivery, exactly as it will charge them) and the shop signs its terms; the customer's yes turns that draft into the order, on those terms only, and a quote is used once. One draft per customer, replaced by the next quote.
+* Coupons on Sefid's cart, checked by WooCommerce, with a warning for each code that did not apply and 20 tries an hour per customer. Up to 20 products in one read, and related products (a substitute for one out of stock, cross-sells, similar).
+* The customer can let an agent do less (read orders but not buy) and can cut one agent off at this shop (signin.revoke). Every refusal says whose move it is, and refusals about the cart or an order link to the shop's own cart page.
+* Orders and carts carry their totals as typed lines (subtotal, delivery, discount, tax, fee, refunded); orders say where the parcel is and what was refunded, and link to their own page. Products carry every image. Consent (only for purposes the shop asks, through the sefid_dcp_consent_purposes filter) and attribution are kept with the order; the shop's return policies can be given through the sefid_dcp_policies filter.
+* Fixed: uninstalling left the shop's DCP private keys in the database (BUG-0161); an order from the customer's saved WooCommerce address lost its state and country (BUG-0162).
 
 = 3.9.0 =
 * Your shop keeps no session and no sign-in for agents any more. An agent carries its own session as a sealed ticket that only your shop can open, and a signed-in buyer comes back as a sealed reference; nothing is written to your database for either.

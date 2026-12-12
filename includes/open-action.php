@@ -36,6 +36,31 @@ use SefidDev\OpenAction\KemKey as SefidOaKemKey;
 use SefidDev\OpenAction\Protocol as SefidOaProtocol;
 use SefidDev\OpenAction\PublicIdentity as SefidOaPublicIdentity;
 use SefidDev\OpenAction\Server as SefidOaServer;
+use SefidDev\OpenAction\TicketKeys as SefidOaTicketKeys;
+
+/**
+ * 3.10.0 (Team Sefid decision 0256, DCP §4.8): the hourly ticket keys every PHP worker of this shop shares, one
+ * WordPress option per hour (add_option is atomic on the option name, so the first worker's key is everyone's), erased
+ * after two days. Nothing per agent: 48 small rows at most, never autoloaded. Until 3.9.0 the ticket key was derived
+ * from the shop's identity seed, so a leak of the seed would have opened every recorded ticket.
+ */
+final class Sefid_Oa_Ticket_Keys implements SefidOaTicketKeys {
+    public function get($hour, $create) {
+        $name = 'sefid_oa_tk_' . (int) $hour;
+        $v = get_option($name, '');
+        $k = is_string($v) && $v !== '' ? base64_decode($v, true) : false;
+        if (is_string($k) && strlen($k) === 32) return $k;
+        if (!$create) return null;
+        if (add_option($name, base64_encode(random_bytes(32)), '', 'no')) {
+            for ($h = (int) $hour - 72; $h <= (int) $hour - \SefidDev\OpenAction\Tickets::KEY_HOURS; $h++) delete_option('sefid_oa_tk_' . $h);
+        } else {
+            wp_cache_delete($name, 'options'); // another worker wrote it first: read that one
+        }
+        $v = get_option($name, '');
+        $k = is_string($v) && $v !== '' ? base64_decode($v, true) : false;
+        return is_string($k) && strlen($k) === 32 ? $k : null;
+    }
+}
 
 /** Sefid's discovery document; a site may add another agent it trusts with the sefid_oa_agents filter. */
 function sefid_oa_agents() {
@@ -47,8 +72,13 @@ function sefid_oa_keys() {
     $k = get_option('sefid_oa_keys');
     if (is_array($k) && !empty($k['id']) && !empty($k['kem'])) {
         // a shop that moved to a PHP that can do post-quantum gets hybrid keys once (the old classic ones end)
-        if (SefidOaCrypto::pqAvailable() && strlen(hex2bin($k['id'])) === 32) $k = null;
-        else return $k;
+        if (SefidOaCrypto::pqAvailable() && strlen(hex2bin($k['id'])) === 32) {
+            // 3.10.0 (DCP §3.3): the old key vouches for the new one for a week, so Sefid follows without the owner
+            update_option('sefid_oa_keys_prev', array('id' => $k['id'], 'until' => time() + 7 * DAY_IN_SECONDS), false);
+            $k = null;
+        } else {
+            return $k;
+        }
     }
     $k = array(
         'id' => bin2hex(SefidOaIdentity::generate(true)->seed()),
@@ -59,12 +89,20 @@ function sefid_oa_keys() {
     return $k;
 }
 
+/** DCP §3.3: the shop's previous identity for a week after its key changed, so agents that pinned it follow. */
+function sefid_oa_previous_identity() {
+    $p = get_option('sefid_oa_keys_prev');
+    if (!is_array($p) || empty($p['id']) || (int) ($p['until'] ?? 0) < time()) return null;
+    return new SefidOaIdentity(hex2bin($p['id']));
+}
+
 /** An agent this shop trusts: its key pinned on first contact, its document re-read at most hourly. */
 function sefid_oa_agent($url) {
     if (!in_array($url, sefid_oa_agents(), true)) return null;
     $cache = get_transient('sefid_oa_agent_' . md5($url));
     if (is_array($cache)) return sefid_oa_agent_info($cache);
-    $r = wp_remote_get($url, array('timeout' => 8));
+    // 3.10.0 (DCP §3.2): no redirect and a size cap; the URL itself is on the shop's own list, never a caller's choice
+    $r = wp_remote_get($url, array('timeout' => 8, 'redirection' => 0, 'limit_response_size' => 262144));
     if (is_wp_error($r) || wp_remote_retrieve_response_code($r) !== 200) return null;
     $text = wp_remote_retrieve_body($r);
     $pins = (array) get_option('sefid_oa_pins', array());
@@ -75,18 +113,20 @@ function sefid_oa_agent($url) {
         return null; // a changed key not signed by the pinned one is not taken
     }
     $k = $doc['keys']['sign'][0];
-    if (!isset($pins[$url])) {
+    // first contact pins the key; 3.10.0 (DCP §3.3): a key change the pinned key vouched for moves the pin
+    if (!isset($pins[$url]) || $pins[$url]['alg'] !== $k['alg'] || $pins[$url]['pub'] !== $k['pub']) {
         $pins[$url] = array('alg' => $k['alg'], 'pub' => $k['pub']);
         update_option('sefid_oa_pins', $pins, false);
     }
-    $info = array('alg' => $k['alg'], 'pub' => $k['pub'], 'pq' => $doc['pq'], 'hybrid' => SefidOaProtocol::hybridKeys($doc));
+    $info = array('alg' => $k['alg'], 'pub' => $k['pub'], 'pq' => $doc['pq'], 'hybrid' => SefidOaProtocol::hybridKeys($doc),
+        'interventions' => array_slice(array_values(array_filter((array) ($doc['interventions'] ?? array()), 'is_string')), 0, 20));
     set_transient('sefid_oa_agent_' . md5($url), $info, HOUR_IN_SECONDS);
     return sefid_oa_agent_info($info);
 }
 
 function sefid_oa_agent_info($i) {
     try {
-        return array('sign' => SefidOaPublicIdentity::parse($i['alg'], $i['pub']), 'pq' => $i['pq'], 'hybrid' => !empty($i['hybrid']));
+        return array('sign' => SefidOaPublicIdentity::parse($i['alg'], $i['pub']), 'pq' => $i['pq'], 'hybrid' => !empty($i['hybrid']), 'interventions' => (array) ($i['interventions'] ?? array()));
     } catch (Throwable $e) {
         return null;
     }
@@ -103,10 +143,24 @@ function sefid_oa_envelope($body) {
         return $e;
     }
     $error = isset($body['error']) ? (string) $body['error'] : 'refused';
-    if (in_array($error, array('not_signed_in', 'login_required'), true)) return SefidOaProtocol::needs('signin', 'Sign in first.', (object) $body);
+    if (in_array($error, array('not_signed_in', 'login_required'), true)) {
+        $e = SefidOaProtocol::needs('signin', 'Sign in first.', (object) $body);
+        $door = function_exists('wc_get_page_permalink') ? (string) wc_get_page_permalink('myaccount') : '';
+        if (strpos($door, 'https://') === 0) $e['reason']['continue'] = $door;
+        return $e;
+    }
     $map = array('not_available' => 'unavailable', 'out_of_stock' => 'unavailable', 'not_found' => 'unavailable', 'woocommerce_inactive' => 'busy', 'order_failed' => 'busy');
     $code = isset($map[$error]) ? $map[$error] : (preg_match('/^(no_|address_incomplete|cart_empty|coupon_refused)/', $error) ? 'invalid' : 'refused');
-    return SefidOaProtocol::refused($code, isset($body['message']) ? (string) $body['message'] : $error, (object) $body);
+    $e = SefidOaProtocol::refused($code, isset($body['message']) ? (string) $body['message'] : $error, (object) $body);
+    // 3.10.0 (DCP §6.1): whose move it is, and the shop's own page where the customer can finish
+    $severity = array('totals_changed' => 'requires_buyer_review', 'out_of_stock' => 'requires_buyer_input', 'not_available' => 'requires_buyer_input', 'cart_empty' => 'requires_buyer_input',
+        'quote_used' => 'unrecoverable', 'not_found' => 'unrecoverable', 'too_many_tries' => 'unrecoverable', 'quotes_unavailable' => 'unrecoverable');
+    $e['reason']['severity'] = isset($severity[$error]) ? $severity[$error] : 'recoverable';
+    if (in_array($error, array('totals_changed', 'out_of_stock', 'not_available', 'delivery_unavailable', 'quotes_unavailable', 'order_failed', 'coupon_refused', 'quote_used'), true)) {
+        $door = function_exists('wc_get_cart_url') ? (string) wc_get_cart_url() : '';
+        if (strpos($door, 'https://') === 0) $e['reason']['continue'] = $door;
+    }
+    return $e;
 }
 
 /** A request object the store callbacks read (route, body, headers), built from a tool call. */
@@ -120,7 +174,7 @@ class Sefid_OA_Request {
 }
 
 /** The WordPress user a signed identity names: the account id Sefid knows, or the verified phone. */
-function sefid_oa_user($identity) {
+function sefid_oa_user($identity, $agent = '') {
     if (!$identity) return 0;
     $uid = !empty($identity['sub']) && ctype_digit((string) $identity['sub']) ? absint($identity['sub']) : 0;
     if (!$uid && !empty($identity['phone'])) {
@@ -128,7 +182,21 @@ function sefid_oa_user($identity) {
         $users = get_users(array('meta_key' => 'billing_phone', 'meta_value' => $phone, 'number' => 1, 'fields' => 'ID'));
         $uid = $users ? absint($users[0]) : 0;
     }
-    return ($uid && get_userdata($uid)) ? $uid : 0;
+    if (!$uid || !get_userdata($uid)) return 0;
+    // 3.10.0 (DCP §9.4): the customer cut this agent off at this shop; claims it made before that no longer count
+    $cut = $agent !== '' ? get_user_meta($uid, '_sefid_oa_revoked', true) : '';
+    if (is_array($cut) && isset($cut[md5($agent)]) && (int) ($identity['iat'] ?? 0) <= (int) $cut[md5($agent)]) return 0;
+    return $uid;
+}
+
+/** signin.revoke (DCP §9.4): the signed-in customer cuts the calling agent off at this shop until they sign in again. */
+function sefid_oa_revoke($uid, $agent) {
+    if (!$uid || $agent === '') return array('ok' => false, 'error' => 'not_signed_in');
+    $cut = get_user_meta($uid, '_sefid_oa_revoked', true);
+    if (!is_array($cut)) $cut = array();
+    $cut[md5($agent)] = time();
+    update_user_meta($uid, '_sefid_oa_revoked', array_slice($cut, -50, 50, true));
+    return array('ok' => true, 'revoked' => true);
 }
 
 /** The tools: each live-store op, with the meta Sefid's agent reads. */
@@ -137,22 +205,28 @@ function sefid_oa_tools() {
     $in = array('signin' => 'yes');
     $defs = array(
         'products.search'  => array('store/products/search', 'sefid_store_products_search', array('public' => true, 'read' => true, 'when' => 'Search the shop\'s products.')),
-        'products.get'     => array('store/products/get', 'sefid_store_products_get', array('public' => true, 'read' => true, 'when' => 'One product with its details, by id or page url.')),
-        'orders.mine'      => array('store/orders/mine', 'sefid_store_orders_mine', array_merge($in, $read, array('when' => 'The customer\'s orders.'))),
-        'cart.get'         => array('store/cart/get', 'sefid_store_cart', array_merge($in, $read, array('when' => 'The customer\'s cart.'))),
-        'cart.add'         => array('store/cart/add', 'sefid_store_cart', array_merge($in, array('confirm' => 'none', 'when' => 'Add a product to the cart.'))),
-        'cart.remove'      => array('store/cart/remove', 'sefid_store_cart', array_merge($in, array('confirm' => 'none', 'when' => 'Remove one cart line.'))),
-        'cart.clear'       => array('store/cart/clear', 'sefid_store_cart', array_merge($in, array('confirm' => 'none', 'when' => 'Empty the cart.'))),
+        'products.get'     => array('store/products/get', 'sefid_store_products_get', array('public' => true, 'read' => true, 'when' => 'One product with its details by id, or up to 20 by ids.')),
+        'products.related' => array('store/products/related', 'sefid_store_products_related', array('public' => true, 'read' => true, 'when' => 'Products related to one: substitute (it is out of stock), goes_well_with, or similar.')),
+        'orders.mine'      => array('store/orders/mine', 'sefid_store_orders_mine', array_merge($in, $read, array('scope' => 'orders.read', 'when' => 'The customer\'s orders.'))),
+        'cart.get'         => array('store/cart/get', 'sefid_store_cart', array_merge($in, $read, array('scope' => 'cart', 'when' => 'The customer\'s cart.'))),
+        'cart.add'         => array('store/cart/add', 'sefid_store_cart', array_merge($in, array('confirm' => 'none', 'scope' => 'cart', 'when' => 'Add a product to the cart.'))),
+        'cart.remove'      => array('store/cart/remove', 'sefid_store_cart', array_merge($in, array('confirm' => 'none', 'scope' => 'cart', 'when' => 'Remove one cart line.'))),
+        'cart.clear'       => array('store/cart/clear', 'sefid_store_cart', array_merge($in, array('confirm' => 'none', 'scope' => 'cart', 'when' => 'Empty the cart; reason only if the customer agreed to tell the shop why.'))),
+        'cart.coupons'     => array('store/cart/coupons', 'sefid_store_cart_coupons', array_merge($in, array('confirm' => 'none', 'scope' => 'cart', 'when' => 'Set the cart\'s coupon codes (the whole list; [] clears).'))),
         'addresses.form'   => array('store/addresses/form', 'sefid_store_address_form', array('public' => true, 'read' => true, 'when' => 'The shop\'s address form: the countries it ships to, its fields and its states, to choose from.')),
-        'addresses.list'   => array('store/addresses/list', 'sefid_store_addresses', array_merge($in, $read, array('when' => 'The customer\'s saved addresses.'))),
-        'addresses.add'    => array('store/addresses/add', 'sefid_store_addresses', array_merge($in, array('confirm' => 'none', 'when' => 'Save a new address.'))),
-        'checkout.start'   => array('store/checkout/start', 'sefid_store_checkout', array_merge($in, array('confirm' => 'yes', 'when' => 'Turn the cart into an order and give the payment link.'))),
+        'addresses.list'   => array('store/addresses/list', 'sefid_store_addresses', array_merge($in, $read, array('scope' => 'addresses', 'when' => 'The customer\'s saved addresses.'))),
+        // 3.10.0 (decision 0256, DCP §13.2): an order and an address are taken only with an idempotency key
+        'addresses.add'    => array('store/addresses/add', 'sefid_store_addresses', array_merge($in, array('confirm' => 'none', 'key' => 'required', 'scope' => 'addresses', 'when' => 'Save a new address.'))),
+        'checkout.start'   => array('store/checkout/start', 'sefid_store_checkout_dcp', array_merge($in, array('confirm' => 'yes', 'key' => 'required', 'scope' => 'checkout', 'when' => 'Turn the cart into an order and give the payment link; with a quote, only on its terms.'))),
+        // 3.10.0 (decision 0256, DCP §9.3): delivery choices for an address, and the shop's signed quote
+        'delivery.options' => array('store/delivery/options', 'sefid_store_delivery_options', array_merge($in, $read, array('scope' => 'checkout', 'when' => 'The delivery choices for the cart to one of the customer\'s addresses, with their cost.'))),
+        'checkout.quote'   => array('store/checkout/quote', 'sefid_store_checkout_quote', array_merge($in, $read, array('key' => 'required', 'scope' => 'checkout', 'when' => 'The exact terms an order would be placed on (lines, delivery, totals), signed by the shop, for the customer to say yes to.'))),
     );
     $tools = array();
     foreach ($defs as $name => $d) {
         list($route, $cb, $meta) = $d;
         $tools[] = array('name' => $name, 'meta' => $meta, 'handle' => function ($call) use ($route, $cb) {
-            $uid = sefid_oa_user($call['identity']);
+            $uid = sefid_oa_user($call['identity'], (string) ($call['agent'] ?? ''));
             sefid_ability_user($uid);
             try {
                 $res = call_user_func($cb, new Sefid_OA_Request('/sefid/v1/' . $route, wp_json_encode((object) $call['args'])));
@@ -163,6 +237,11 @@ function sefid_oa_tools() {
             return SefidOaProtocol::answer(sefid_oa_envelope(is_array($body) ? $body : array('ok' => false, 'error' => 'refused')));
         });
     }
+    // 3.10.0 (DCP §9.4): the customer cuts the calling agent off here; it needs the agent, so it is not a store route
+    $tools[] = array('name' => 'signin.revoke', 'meta' => array('signin' => 'yes', 'confirm' => 'none', 'when' => 'Cut this agent off at this shop until the customer signs in again.'), 'handle' => function ($call) {
+        $agent = (string) ($call['agent'] ?? '');
+        return SefidOaProtocol::answer(sefid_oa_envelope(sefid_oa_revoke(sefid_oa_user($call['identity'], $agent), $agent)));
+    });
     return $tools;
 }
 
@@ -190,6 +269,42 @@ function sefid_oa_seen($sid, $nonce, $ttl) {
     if (get_transient($key)) return true;
     set_transient($key, 1, $ttl);
     return false;
+}
+
+/** DCP §4.9: 0 when this handshake may go on, else the seconds the agent must wait (two counters a minute). */
+function sefid_oa_handshake_limit($agent) {
+    $w = intdiv(time(), 60);
+    $wait = 60 - time() % 60;
+    $all = 'sefid_oa_hs_' . $w;
+    $one = 'sefid_oa_hs_' . $w . '_' . md5((string) $agent);
+    $n = (int) get_transient($all);
+    $m = (int) get_transient($one);
+    // a host may raise them (a test bench that opens many sessions on purpose); a shop never needs to
+    list($perAgent, $total) = array_map('intval', (array) apply_filters('sefid_oa_handshake_limits', array(30, 120)) + array(30, 120));
+    if ($n >= $total || $m >= $perAgent) return $wait;
+    set_transient($all, $n + 1, 120);
+    set_transient($one, $m + 1, 120);
+    return 0;
+}
+
+/** DCP §13.2: marks a keyed call as running (true), or false when another request holds it; a null hash lets go. */
+function sefid_oa_claim($key, $hash = null, $ttl = 0) {
+    global $wpdb;
+    $id = md5('claim|' . $key);
+    if (isset($wpdb) && is_object($wpdb) && sefid_oa_seen_table()) {
+        $t = $wpdb->prefix . 'sefid_oa_seen';
+        if ($hash === null) {
+            $wpdb->query($wpdb->prepare("DELETE FROM {$t} WHERE k = UNHEX(%s)", $id)); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- the table name is ours
+            return true;
+        }
+        $n = $wpdb->query($wpdb->prepare("INSERT IGNORE INTO {$t} (k, expires) VALUES (UNHEX(%s), %d)", $id, time() + max(1, (int) $ttl))); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+        if ($n !== false) return $n === 1;
+    }
+    $k = 'sefid_oa_c_' . $id;
+    if ($hash === null) { delete_transient($k); return true; }
+    if (get_transient($k)) return false;
+    set_transient($k, 1, max(1, (int) $ttl));
+    return true;
 }
 
 /** The replay guard's table, made once (its version kept in an autoloaded option, so checking costs no query). */
@@ -220,14 +335,24 @@ function sefid_oa_server() {
         'host' => $host,
         'pq' => 'preferred',
         'profiles' => array('io.github.sefiddev/sefid-store'),
+        // DCP §3.4: the steps this shop may ask an agent to carry out with the person
+        'interventions' => array('signin_code', 'form', 'quote', 'continue', 'payment_page'),
         'version' => defined('SEFID_VERSION') ? SEFID_VERSION : '3',
         'identity' => new SefidOaIdentity(hex2bin($k['id'])),
+        'previousIdentity' => sefid_oa_previous_identity(),
         'signKid' => $k['kid'],
         'kems' => array($k['kid'] => new SefidOaKemKey(hex2bin($k['kem']))),
         'agents' => 'sefid_oa_agent',
         'sessionGet' => function ($sid) { $v = get_transient('sefid_oa_s_' . $sid); return is_array($v) ? $v : null; },
         'sessionPut' => function ($st, $agent) { set_transient('sefid_oa_s_' . $st['id'], array('st' => $st, 'agent' => $agent), max(60, $st['expires'] - time())); },
         'seen' => 'sefid_oa_seen',
+        'ticketKeys' => new Sefid_Oa_Ticket_Keys(),
+        // 3.10.0 (DCP §13.2): a keyed call is marked running in the guard's own table (INSERT IGNORE is atomic), so two
+        // copies of one order that arrive together run once; the mark lets go when the run fails
+        'claim' => 'sefid_oa_claim',
+        // 3.10.0 (DCP §4.9): at most 30 handshakes a minute from one agent and 120 in all, counted before any
+        // post-quantum check (a fake handshake costs this shop's PHP a signature check, about 10 ms)
+        'handshakeLimit' => 'sefid_oa_handshake_limit',
         'tools' => sefid_oa_tools(),
         // 3.6.0 (Sefid decision 0251): DCP 1.0's fast path; a keyed call runs once and a retry gets the first answer,
         // kept a day (the answer of an order holds no secret: an order number and a pay link)
@@ -338,7 +463,7 @@ function sefid_oa_client() {
         'agentURL' => sefid_oa_self_doc(),
         'clientName' => 'sefid-wp-kit',
         'http' => function ($method, $url, $headers, $body) {
-            $res = wp_remote_request($url, array('method' => $method, 'timeout' => 8, 'redirection' => 0, 'headers' => $headers, 'body' => $body));
+            $res = wp_remote_request($url, array('method' => $method, 'timeout' => 8, 'redirection' => 0, 'limit_response_size' => 1048576, 'headers' => $headers, 'body' => $body));
             if (is_wp_error($res)) throw new RuntimeException($res->get_error_message());
             $h = array();
             // a case-insensitive dictionary object in WordPress, not an array: iterate it, never cast it
