@@ -184,6 +184,45 @@ function sefid_store_cart($request) {
 
 /* ── Saved addresses: WooCommerce's own billing and shipping, plus extra ones ─ */
 
+/**
+ * The shop's address form (DCP §9, address-form@1; 3.7.0, Soroush 2026-12-12: «استان و شهر رو باید از خود سایت بگیره
+ * … یعنی باید از لیست انتخاب بشه»): the countries it ships to, and for one of them WooCommerce's own fields (labels in
+ * the shop's language, required as its checkout requires them) and its states, so an agent shows lists, not boxes.
+ */
+function sefid_store_address_form($request) {
+    if (!function_exists('WC') || !WC()->countries) return sefid_store_no('woocommerce_inactive');
+    $wc = WC()->countries;
+    $p = sefid_store_body($request);
+    $ships = (array) $wc->get_shipping_countries();
+    $base = (string) $wc->get_base_country();
+    if (!$ships) $ships = array($base => $base);
+    $country = strtoupper(isset($p['country']) ? sanitize_text_field($p['country']) : '');
+    if (!isset($ships[$country])) $country = isset($ships[$base]) ? $base : (string) key($ships);
+    $wcf = (array) $wc->get_address_fields($country, 'shipping_');
+    $label = function ($k, $d) use ($wcf) { return isset($wcf[$k]['label']) && $wcf[$k]['label'] !== '' ? wp_strip_all_tags($wcf[$k]['label']) : $d; };
+    $need = function ($k, $d) use ($wcf) { return isset($wcf[$k]['required']) ? (bool) $wcf[$k]['required'] : $d; };
+    $hidden = function ($k) use ($wcf) { return !isset($wcf[$k]) || !empty($wcf[$k]['hidden']); };
+    $states = (array) $wc->get_states($country);
+    $fields = array();
+    if (!$hidden('shipping_state')) {
+        $fields[] = array('key' => 'region', 'label' => $label('shipping_state', 'State'), 'required' => $need('shipping_state', false), 'choose' => (bool) $states);
+    }
+    $fields[] = array('key' => 'city', 'label' => $label('shipping_city', 'City'), 'required' => true);
+    $fields[] = array('key' => 'line', 'label' => $label('shipping_address_1', 'Address'), 'required' => true);
+    if (!$hidden('shipping_postcode')) {
+        $fields[] = array('key' => 'postcode', 'label' => $label('shipping_postcode', 'Postcode'), 'required' => $need('shipping_postcode', false));
+    }
+    $fields[] = array('key' => 'recipient', 'label' => $label('shipping_first_name', 'Name'), 'required' => true);
+    $places = array();
+    foreach ($states as $code => $name) $places[] = array('name' => html_entity_decode(wp_strip_all_tags($name)), 'id' => (string) $code);
+    $countries = array();
+    foreach ($ships as $code => $name) $countries[] = array('code' => (string) $code, 'name' => html_entity_decode(wp_strip_all_tags($name)));
+    $out = array('country' => $country, 'fields' => $fields);
+    if (count($countries) > 1) $out['countries'] = $countries;
+    if ($places) $out['places'] = $places;
+    return sefid_store_ok($out);
+}
+
 function sefid_addresses($uid) {
     $c = new WC_Customer($uid);
     $out = array();
@@ -207,6 +246,8 @@ function sefid_store_addresses($request) {
             'city'      => sanitize_text_field(isset($f['city']) ? $f['city'] : ''),
             'address'   => sanitize_text_field(isset($f['address']) ? $f['address'] : ''),
             'postcode'  => sanitize_text_field(isset($f['postcode']) ? $f['postcode'] : ''),
+            'region'    => sanitize_text_field(isset($f['region']) ? $f['region'] : ''),
+            'country'   => strtoupper(sanitize_text_field(isset($f['country']) ? $f['country'] : '')),
             'recipient' => sanitize_text_field(isset($f['recipient']) ? $f['recipient'] : ''),
             'phone'     => sanitize_text_field(isset($f['phone']) ? $f['phone'] : ''),
         );
@@ -238,8 +279,11 @@ function sefid_store_checkout($request) {
         if ($prod) $order->add_product($prod, max(1, intval($line['quantity'])));
     }
     $names = explode(' ', (string) $addr['recipient'], 2);
-    $order->set_address(array('first_name' => $names[0], 'last_name' => isset($names[1]) ? $names[1] : '', 'address_1' => $addr['address'], 'city' => $addr['city'], 'postcode' => $addr['postcode']), 'shipping');
-    $order->set_address(array('first_name' => $names[0], 'last_name' => isset($names[1]) ? $names[1] : '', 'address_1' => $addr['address'], 'city' => $addr['city'], 'postcode' => $addr['postcode']), 'billing');
+    $where = array('first_name' => $names[0], 'last_name' => isset($names[1]) ? $names[1] : '', 'address_1' => $addr['address'], 'city' => $addr['city'], 'postcode' => $addr['postcode']);
+    if (!empty($addr['region'])) $where['state'] = $addr['region'];   // the state's code, as addresses.form gave it
+    if (!empty($addr['country'])) $where['country'] = $addr['country'];
+    $order->set_address($where, 'shipping');
+    $order->set_address($where, 'billing');
     if (!empty($p['coupon'])) {
         $applied = $order->apply_coupon(sanitize_text_field($p['coupon']));
         if (is_wp_error($applied)) {

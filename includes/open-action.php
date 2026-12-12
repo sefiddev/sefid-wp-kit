@@ -143,6 +143,7 @@ function sefid_oa_tools() {
         'cart.add'         => array('store/cart/add', 'sefid_store_cart', array_merge($in, array('confirm' => 'none', 'when' => 'Add a product to the cart.'))),
         'cart.remove'      => array('store/cart/remove', 'sefid_store_cart', array_merge($in, array('confirm' => 'none', 'when' => 'Remove one cart line.'))),
         'cart.clear'       => array('store/cart/clear', 'sefid_store_cart', array_merge($in, array('confirm' => 'none', 'when' => 'Empty the cart.'))),
+        'addresses.form'   => array('store/addresses/form', 'sefid_store_address_form', array('public' => true, 'read' => true, 'when' => 'The shop\'s address form: the countries it ships to, its fields and its states, to choose from.')),
         'addresses.list'   => array('store/addresses/list', 'sefid_store_addresses', array_merge($in, $read, array('when' => 'The customer\'s saved addresses.'))),
         'addresses.add'    => array('store/addresses/add', 'sefid_store_addresses', array_merge($in, array('confirm' => 'none', 'when' => 'Save a new address.'))),
         'checkout.start'   => array('store/checkout/start', 'sefid_store_checkout', array_merge($in, array('confirm' => 'yes', 'when' => 'Turn the cart into an order and give the payment link.'))),
