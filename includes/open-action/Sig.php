@@ -1,7 +1,7 @@
 <?php
-// Vendored from github.com/sefiddev/open-action-protocol php/src/Sig.php, sha256 849f95f06849ce17709ef2b6d278c300ee448d68176f522f9bde7f850ba59c10. Do not edit here.
+// Vendored from github.com/sefiddev/dcp php/src/Sig.php, sha256 3769d544ab72640f620aca9344964bc913569d554e2e095c4a2ee2c50069f1aa. Do not edit here.
 /**
- * The standard road (decision 0257): RFC 9421 HTTP Message Signatures with Ed25519, the profile UCP and Web Bot Auth
+ * The standard road: RFC 9421 HTTP Message Signatures with Ed25519, the profile UCP and Web Bot Auth
  * use, and JWS (RFC 7515, EdDSA per RFC 8037) for the signed objects inside messages. The same profile as the Go and
  * TypeScript SDKs. PHP has no mature RFC 9421 library, so this file builds the signature base of RFC 9421 §2.5 for
  * DCP's one fixed profile only, and is checked against RFC 9421 Appendix B.2.6 and RFC 8037 Appendix A.4 vectors
@@ -10,12 +10,16 @@
 
 namespace SefidDev\OpenAction;
 
+if (!defined('ABSPATH')) exit;
+
 final class Sig
 {
     const PROFILE = 'rfc9421';
     const TAG = 'dcp';
     const LABEL = 'sig1';
     const WINDOW = 60;
+    /** How long a used signature is remembered: longer than one can still pass (the window, a clock a minute ahead, the skew). */
+    const KEEP = 130;
     const FIELDS = array('@method', '@authority', '@path', 'content-digest', 'signature-agent');
     const TYP_IDENTITY = 'dcp-identity+jwt';
     const TYP_QUOTE = 'dcp-quote+jws';
@@ -49,9 +53,9 @@ final class Sig
             if ($c === '@method') $v = strtoupper($method);
             elseif ($c === '@authority') $v = strtolower($authority);
             elseif ($c === '@path') $v = $path === '' ? '/' : $path;
-            elseif ($c[0] === '@') throw new \InvalidArgumentException('open action: component not supported: ' . $c);
+            elseif ($c[0] === '@') throw new \InvalidArgumentException('open action: component not supported');
             else {
-                if (!isset($headers[$c])) throw new \InvalidArgumentException('open action: header missing: ' . $c);
+                if (!isset($headers[$c])) throw new \InvalidArgumentException('open action: a signed header is missing');
                 $v = trim(preg_replace('/\s*\r?\n\s*/', ' ', (string) $headers[$c]));
             }
             $lines[] = '"' . $c . '": ' . $v;
@@ -83,8 +87,10 @@ final class Sig
     }
 
     /**
-     * Checks a signed request. $lookup(signerURL, keyid) gives the signer's PublicIdentity or null. Returns
-     * [signerURL, sigId]; throws OAError otherwise. Only DCP's own profile is taken: exactly its components, Ed25519,
+     * Checks a signed request. $authority is the business's own host (never the request's Host header, or a request signed
+     * for one shop would pass at another that answers to any name). $lookup(signerURL, keyid) gives the signer's
+     * PublicIdentity or null. Returns [signerURL, sigId], sigId naming the signature's bytes, so the same signature
+     * written another way is the same one; throws OAError otherwise. Only DCP's own profile is taken: exactly its components, Ed25519,
      * created and expires within the window, the tag "dcp", and a Content-Digest that is the body's.
      */
     public static function verify($method, $authority, $path, array $headers, $body, callable $lookup, $now = null)
@@ -94,9 +100,13 @@ final class Sig
         $input = (string) ($headers['signature-input'] ?? '');
         $sigh = (string) ($headers['signature'] ?? '');
         $p = self::LABEL . '=';
-        if (strpos($input, $p) !== 0 || strpos($sigh, $p . ':') !== 0) throw new OAError('bad-signature', 'no sig1 signature');
+        if (strpos($input, $p) !== 0) throw new OAError('bad-signature', 'no sig1 signature');
+        // the 64 bytes of an Ed25519 signature in the one way base64 writes them
+        if (!preg_match('#^' . self::LABEL . '=:([A-Za-z0-9+/]{86}==):$#D', $sigh, $sm)) throw new OAError('bad-signature', 'bad Signature');
+        $raw = base64_decode($sm[1], true);
+        if ($raw === false || strlen($raw) !== SODIUM_CRYPTO_SIGN_BYTES || base64_encode($raw) !== $sm[1]) throw new OAError('bad-signature', 'bad Signature');
         $params = substr($input, strlen($p));
-        if (!preg_match('/^\(((?:"[a-z@-]+"\s?)+)\)((?:;[a-z]+=(?:"[^"]*"|-?\d+))+)$/', $params, $m)) throw new OAError('bad-signature', 'bad Signature-Input');
+        if (!preg_match('/^\(((?:"[a-z@-]+"\s?)+)\)((?:;[a-z]+=(?:"[^"]*"|-?\d+))+)$/D', $params, $m)) throw new OAError('bad-signature', 'bad Signature-Input');
         preg_match_all('/"([a-z@-]+)"/', $m[1], $cm);
         if ($cm[1] !== self::FIELDS) throw new OAError('bad-signature', 'not the DCP profile');
         preg_match_all('/;([a-z]+)=("([^"]*)"|-?\d+)/', $m[2], $pm, PREG_SET_ORDER);
@@ -107,11 +117,9 @@ final class Sig
         if (($headers['content-digest'] ?? '') !== self::contentDigest($body)) throw new OAError('bad-signature', 'the body is not the one signed');
         $pub = $lookup($signer, $kv['keyid']);
         if (!$pub instanceof PublicIdentity || self::thumbprint(Crypto::b64($pub->ed25519())) !== $kv['keyid']) throw new OAError('bad-signature', 'unknown key');
-        $raw = base64_decode(substr($sigh, strlen($p) + 1, -1), true);
-        if ($raw === false || strlen($raw) !== SODIUM_CRYPTO_SIGN_BYTES || substr($sigh, -1) !== ':') throw new OAError('bad-signature', 'bad Signature');
         $base = self::base(self::FIELDS, $method, $authority, $path, $headers, $params);
         if (!sodium_crypto_sign_verify_detached($raw, $base, $pub->ed25519())) throw new OAError('bad-signature', 'signature refused');
-        return array($signer, bin2hex(substr(hash('sha256', $sigh, true), 0, 16)));
+        return array($signer, bin2hex(substr(hash('sha256', $raw, true), 0, 16)));
     }
 
     /** A compact JWS of type $typ signed with the identity's Ed25519 key. */

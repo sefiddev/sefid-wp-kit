@@ -1,15 +1,21 @@
 <?php
 /**
- * Updates from Sefid itself, for the copy downloaded from a Sefid panel only (its keys are baked in, so it is not the
- * WordPress.org copy, which WordPress.org updates). The WordPress.org build leaves this file out
- * (scripts/ops/wp-kit-zip.sh), and the main file loads it only when it is here.
+ * Updates from Sefid itself, for the copy downloaded from a Sefid panel only (includes/panel-copy.php loads it); the
+ * WordPress.org copy is updated by WordPress.org and does not have this file.
  */
 
 if (!defined('ABSPATH')) {
     exit;
 }
 
-/* ── Self-hosted updates ──────────────────────────────────────────────── */
+define('SEFID_UPDATE_T', 'sefid_update_info'); // the latest version, kept for some hours
+
+/** Saved settings or a deactivation: the next check asks again. */
+function sefid_update_forget() {
+    if (empty($GLOBALS['sefid_own_write'])) delete_transient(SEFID_UPDATE_T);
+}
+add_action('update_option_' . SEFID_OPT, 'sefid_update_forget');
+register_deactivation_hook(dirname(__DIR__) . '/sefid-kit.php', 'sefid_update_forget');
 
 /** Latest version info, cached for hours; only fetched when WordPress checks. */
 function sefid_update_info() {
@@ -36,7 +42,7 @@ function sefid_check_update($transient) {
     if (!is_object($transient) || empty($transient->checked)) return $transient;
     $info = sefid_update_info();
     if (!$info) return $transient;
-    $file = plugin_basename(__FILE__);
+    $file = plugin_basename(dirname(__DIR__) . '/sefid-kit.php'); // WordPress knows a plugin by its main file
     $cur = isset($transient->checked[$file]) ? $transient->checked[$file] : SEFID_VERSION;
     if (version_compare($info['version'], $cur, '>')) {
         $transient->response[$file] = (object) array(
@@ -63,7 +69,7 @@ function sefid_plugins_api($result, $action, $args) {
     $info = sefid_update_info();
     if (!$info) return $result;
     return (object) array(
-        'name'          => isset($info['name']) ? $info['name'] : 'Sefid Kit',
+        'name'          => isset($info['name']) ? $info['name'] : 'Sefid DCP for WooCommerce',
         'slug'          => 'sefid-kit',
         'version'       => $info['version'],
         'author'        => isset($info['author']) ? $info['author'] : 'sefid.dev',
@@ -72,8 +78,7 @@ function sefid_plugins_api($result, $action, $args) {
         'tested'        => isset($info['tested']) ? $info['tested'] : '',
         'requires_php'  => isset($info['requires_php']) ? $info['requires_php'] : '',
         'download_link' => isset($info['download_url']) ? $info['download_url'] : '',
-        'sections'      => array('description' => __('The Sefid AI assistant for WooCommerce — chat, product sync and order tracking.', 'sefid-kit')),
+        'sections'      => array('description' => __('The Sefid AI assistant for WooCommerce — chat, product sync and order tracking.', 'sefid-dcp-for-woocommerce')),
     );
 }
 add_filter('plugins_api', 'sefid_plugins_api', 20, 3);
-

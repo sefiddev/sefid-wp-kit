@@ -1,5 +1,5 @@
 <?php
-// Vendored from github.com/sefiddev/open-action-protocol php/src/Client.php, sha256 b5296a6ff210e2722fa7a27974fb4d7d290aab615835d18697966240447ea8a8. Do not edit here.
+// Vendored from github.com/sefiddev/dcp php/src/Client.php, sha256 7107fe6b873321abbe1ec82c453793c42699d35468e75b9ec7d692ef3dbde919. Do not edit here.
 /**
  * An Open Action agent in PHP (spec §3.1, two ways): a business uses it to call another party's endpoint, for example
  * a shop telling its assistant that a payment went through. Discovery with pinning, the hybrid handshake (classic on
@@ -9,10 +9,14 @@
 
 namespace SefidDev\OpenAction;
 
+if (!defined('ABSPATH')) exit;
+
 final class Client
 {
     /** §4.8: each site's session ticket, when it gave one */
     private $tickets = array();
+    /** the newest issued accepted per site */
+    private $issued = array();
     private $o;
     private $sites = array();
 
@@ -37,16 +41,41 @@ final class Client
     {
         if (isset($this->sites[$docURL])) return $this->sites[$docURL];
         list($status, , $text) = $this->http('GET', $docURL, array(), '');
-        if ($status !== 200) throw new OAError('open', 'discovery HTTP ' . $status);
+        if ($status !== 200) throw new OAError('open', 'discovery HTTP ' . (int) $status);
         $pin = call_user_func($this->o['pinGet'], $docURL);
         try {
             $doc = Protocol::verifyDocument($text, $pin ? PublicIdentity::parse($pin['alg'], $pin['pub']) : null);
         } catch (\Throwable $e) {
-            throw new OAError('bad-signature', $pin ? "the party's key changed; confirm it" : $e->getMessage());
+            if ($pin || !$e instanceof OAError) throw new OAError('bad-signature', $pin ? "the party's key changed; confirm it" : 'the discovery document could not be read');
+            $e->kind = 'bad-signature';
+            throw $e;
         }
+        // §3.3 (2026-12-21): the same checks as the Go and TS clients (bugs 1476, 1477, 1482, 1489)
+        $issued = (string) ($doc['issued'] ?? '');
+        $at = preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/', $issued) ? strtotime($issued) : false;
+        if ($at === false) throw new OAError('open', 'discovery issued is not RFC 3339');
+        if ($at - time() > 600) throw new OAError('open', 'discovery issued is in the future');
+        if (!empty($doc['rotation']) && time() - $at > 30 * 86400) throw new OAError('open', 'a key rotation more than 30 days old');
+        foreach (array($doc['keys']['sign'] ?? array(), $doc['keys']['kem'] ?? array()) as $list) {
+            $kids = array_map(function ($k) { return (string) ($k['kid'] ?? ''); }, $list);
+            if (in_array('', $kids, true) || count(array_unique($kids)) !== count($kids)) throw new OAError('open', 'discovery key ids must be unique and not empty');
+        }
+        if (isset($this->issued[$docURL]) && $at < $this->issued[$docURL]) throw new OAError('open', 'discovery older than one already seen');
+        $this->issued[$docURL] = $at;
         if (empty($doc['endpoint'])) throw new OAError('open', 'the document has no endpoint');
+        // §3.2, §4.0: the endpoint is a URL the business chose: HTTPS, no user in it, and never this machine unless the
+        // document itself came from it (a developer's own store)
+        $ep = wp_parse_url((string) $doc['endpoint']);
+        $epHost = strtolower(trim((string) ($ep['host'] ?? ''), '[]'));
+        $docHost = strtolower(trim((string) wp_parse_url($docURL, PHP_URL_HOST), '[]'));
+        $isLocal = function ($h) { return in_array(rtrim($h, '.'), array('localhost', '127.0.0.1', '::1'), true); };
+        $scheme = strtolower((string) ($ep['scheme'] ?? ''));
+        if ($epHost === '' || isset($ep['user']) || !($scheme === 'https' || ($scheme === 'http' && $isLocal($epHost)))) throw new OAError('open', 'the discovery endpoint is not a safe HTTPS URL');
+        if ($isLocal($epHost) && !$isLocal($docHost)) throw new OAError('open', "a public business's endpoint points to this machine");
         $k = $doc['keys']['sign'][0];
-        if (!$pin) call_user_func($this->o['pinSet'], $docURL, array('alg' => $k['alg'], 'pub' => $k['pub']));
+        // a document the pinned key vouched for (its own key, or a rotation it signed) moves the pin to the new key, so
+        // the old key's retirement does not lock this client out (§3.3, bug 1056)
+        if (!$pin || $pin['alg'] !== $k['alg'] || $pin['pub'] !== $k['pub']) call_user_func($this->o['pinSet'], $docURL, array('alg' => $k['alg'], 'pub' => $k['pub']));
         return $this->sites[$docURL] = $doc;
     }
 
@@ -59,15 +88,20 @@ final class Client
             $meta['io.modelcontextprotocol/clientInfo'] = array('name' => $this->o['clientName'] ?? 'open-action-php', 'version' => '1');
             $params['_meta'] = $meta;
         }
-        static $id = 0;
-        return Protocol::jsonText(array('jsonrpc' => '2.0', 'id' => ++$id, 'method' => $method, 'params' => $params));
+        // by chance, not a counter: a signature is good once and Ed25519 signs the same bytes the same way, so two PHP
+        // requests that both asked «1» in one second would have sent the same signature
+        $id = random_int(1, PHP_INT_SIZE === 8 ? 1 << 52 : PHP_INT_MAX);
+        return Protocol::jsonText(array('jsonrpc' => '2.0', 'id' => $id, 'method' => $method, 'params' => $params));
     }
 
     private static function decode($text)
     {
         $r = json_decode($text, true);
         if (!is_array($r)) throw new OAError('open', 'bad answer');
-        if (isset($r['error'])) throw new RpcError((int) $r['error']['code'], (string) $r['error']['message']);
+        if (isset($r['error'])) {
+            $refused = new RpcError((int) ($r['error']['code'] ?? 0), (string) ($r['error']['message'] ?? ''));
+            throw $refused;
+        }
         return $r['result'];
     }
 
@@ -132,16 +166,21 @@ final class Client
         return $this->openSession($doc, $docURL);
     }
 
-    /** Calls a tool on the party's endpoint over a sealed session; the result array (structuredContent and the rest). */
-    public function call($docURL, $tool, array $args, array $meta = array())
+    /** Calls a tool on the party's endpoint over a sealed session; the result array (structuredContent and the rest).
+     *  $inputs and $state are the second call after an input_required result: the person's answers by the request's
+     *  keys (array('action' => 'accept', 'content' => …)) and the requestState it came with, as Go's Inputs and State. */
+    public function call($docURL, $tool, array $args, array $meta = array(), array $inputs = array(), $state = '')
     {
         $doc = $this->discover($docURL);
-        $body = $this->request('tools/call', array('name' => $tool, 'arguments' => (object) $args, '_meta' => (object) $meta));
-        $path = (string) parse_url($doc['endpoint'], PHP_URL_PATH);
+        $params = array('name' => $tool, 'arguments' => (object) $args, '_meta' => (object) $meta);
+        if ($inputs) $params['inputResponses'] = (object) $inputs;
+        if ((string) $state !== '') $params['requestState'] = (string) $state;
+        $body = $this->request('tools/call', $params);
+        $path = (string) wp_parse_url($doc['endpoint'], PHP_URL_PATH);
         if (($this->o['road'] ?? '') !== 'sealed' && ($doc['signatures'] ?? '') === Sig::PROFILE) {
-            // the standard road (decision 0257): RFC 9421 signed as this party, over TLS, answered in plain JSON
-            $host = (string) parse_url($doc['endpoint'], PHP_URL_HOST);
-            $port = parse_url($doc['endpoint'], PHP_URL_PORT);
+            // the standard road: RFC 9421 signed as this party, over TLS, answered in plain JSON
+            $host = (string) wp_parse_url($doc['endpoint'], PHP_URL_HOST);
+            $port = wp_parse_url($doc['endpoint'], PHP_URL_PORT);
             $h = Sig::sign($this->o['identity'], $this->o['agentURL'], 'POST', $port ? $host . ':' . $port : $host, $path === '' ? '/' : $path, $body);
             $h['content-type'] = 'application/json';
             $h['mcp-protocol-version'] = Protocol::MCP_VERSION;
@@ -175,7 +214,8 @@ final class RpcError extends \RuntimeException
 
     public function __construct($code, $message)
     {
-        parent::__construct('open action: ' . $code . ' ' . $message);
+        // the other party wrote these words: one line of plain text, no markup, not longer than a sentence
+        parent::__construct('open action: ' . $code . ' ' . mb_substr(trim(preg_replace('/<[^>]*>?|[\x00-\x20\x7f]+/', ' ', $message)), 0, 300));
         $this->rpcCode = $code;
     }
 }

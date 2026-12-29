@@ -1,5 +1,5 @@
 <?php
-// Vendored from github.com/sefiddev/open-action-protocol php/src/Canon.php, sha256 93b29a627384376b833a15dd2c1a2c75bf15b2aaa261dcf4383e3d767388f46c. Do not edit here.
+// Vendored from github.com/sefiddev/dcp php/src/Canon.php, sha256 393d072747c7a70e03776aaebb1606bef877177c0a621d4091e7661c1eb02e44. Do not edit here.
 /**
  * Canonical JSON (spec §4.6, RFC 8785 JCS): object keys sorted by UTF-16 code units, no whitespace, numbers in their
  * shortest round-trip form, strings with only the escapes JCS requires. Signatures cover these exact bytes, so it
@@ -8,6 +8,8 @@
  */
 
 namespace SefidDev\OpenAction;
+
+if (!defined('ABSPATH')) exit;
 
 final class Canon
 {
@@ -23,8 +25,10 @@ final class Canon
         $stack = array();
         for ($i = 0; $i < $n; $i++) {
             $c = $json[$i];
-            if ($c === '{') { $stack[] = array(true, true, array()); }
-            elseif ($c === '[') { $stack[] = array(false, false, array()); }
+            if ($c === '{' || $c === '[') {
+                if (count($stack) >= 64) throw new \InvalidArgumentException('dcp: JSON nested deeper than 64'); // bug 972
+                $stack[] = array($c === '{', $c === '{', array());
+            }
             elseif ($c === '}' || $c === ']') { array_pop($stack); }
             elseif ($c === ',') { $t = count($stack) - 1; if ($t >= 0 && $stack[$t][0]) $stack[$t][1] = true; }
             elseif ($c === '"') {
@@ -54,7 +58,7 @@ final class Canon
                 if ($t >= 0 && $stack[$t][0] && $stack[$t][1]) {
                     $key = substr($json, $i + 1, $j - $i - 1);
                     if ($esc) { $k = json_decode(substr($json, $i, $j - $i + 1)); if (!is_string($k)) return; $key = $k; }
-                    if (isset($stack[$t][2][$key])) throw new \InvalidArgumentException('dcp: a key twice in one JSON object: ' . $key);
+                    if (isset($stack[$t][2][$key])) throw new \InvalidArgumentException('dcp: a key twice in one JSON object');
                     $stack[$t][2][$key] = true;
                     $stack[$t][1] = false;
                 }
@@ -66,7 +70,7 @@ final class Canon
                     $num = substr($json, $i, $j - $i);
                     if (strpbrk($num, '.eE') === false) {
                         $digits = ltrim(ltrim($num, '-'), '0');
-                        if (strlen($digits) >= 16 && self::number((float) $digits) !== $digits) throw new \InvalidArgumentException('dcp: an integer a double cannot hold exactly: ' . $num);
+                        if (strlen($digits) >= 16 && self::number((float) $digits) !== $digits) throw new \InvalidArgumentException('dcp: an integer a double cannot hold exactly');
                     }
                 }
                 $i = $j - 1;

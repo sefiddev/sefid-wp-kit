@@ -1,0 +1,436 @@
+# Persian translation of Sefid DCP for WooCommerce.
+# Copyright (C) 2026 sefid.dev
+# This file is distributed under the same license as the plugin.
+msgid ""
+msgstr ""
+"Project-Id-Version: Sefid DCP for WooCommerce 3.14.0\n"
+"Report-Msgid-Bugs-To: https://github.com/sefiddev/sefid-wp-kit/issues\n"
+"POT-Creation-Date: 2026-12-29 11:20+0330\n"
+"PO-Revision-Date: 2026-12-29 11:30+0330\n"
+"Last-Translator: sefid.dev <hi@sefid.dev>\n"
+"Language-Team: Persian <hi@sefid.dev>\n"
+"Language: fa_IR\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#: sefid-kit.php:35
+msgid "The copy of this plugin from your Sefid panel is switched on too, and that one is running. Keep one of them and switch the other off."
+msgstr "نسخه‌ای از این افزونه که از پنل سفید گرفته‌اید هم روشن است و همان کار می‌کند. یکی را نگه دارید و دیگری را خاموش کنید."
+
+#: includes/abilities.php:23
+msgid "Search the shop's products"
+msgstr "جستجوی محصول‌های فروشگاه"
+
+#: includes/abilities.php:24
+msgid "Finds published products by a word or a name, with price and stock."
+msgstr "محصول‌های منتشرشده را با یک کلمه یا اسم پیدا می‌کند، همراه قیمت و موجودی."
+
+#: includes/abilities.php:32
+msgid "Read one product"
+msgstr "دیدن یک محصول"
+
+#: includes/abilities.php:33
+msgid "One product by its id, with price and stock."
+msgstr "یک محصول با شناسه‌اش، همراه قیمت و موجودی."
+
+#: includes/abilities.php:40
+msgid "My orders"
+msgstr "سفارش‌های من"
+
+#: includes/abilities.php:41
+msgid "The signed-in customer's own latest orders and their status."
+msgstr "آخرین سفارش‌های خود مشتری واردشده و وضعیتشان."
+
+#: includes/abilities.php:48
+msgid "My cart"
+msgstr "سبد من"
+
+#: includes/abilities.php:49
+msgid "What is in the signed-in customer's own cart."
+msgstr "آنچه در سبد خود مشتری واردشده است."
+
+#: includes/abilities.php:54
+msgid "Add to my cart"
+msgstr "گذاشتن در سبد من"
+
+#: includes/abilities.php:55
+msgid "Puts a product in the signed-in customer's own cart."
+msgstr "یک محصول را در سبد خود مشتری واردشده می‌گذارد."
+
+#: includes/abilities.php:64
+msgid "Remove from my cart"
+msgstr "برداشتن از سبد من"
+
+#: includes/abilities.php:65
+msgid "Takes one line out of the signed-in customer's own cart."
+msgstr "یک ردیف را از سبد خود مشتری واردشده برمی‌دارد."
+
+#: includes/abilities.php:72
+msgid "Empty my cart"
+msgstr "خالی کردن سبد من"
+
+#: includes/abilities.php:73
+msgid "Empties the signed-in customer's own cart."
+msgstr "سبد خود مشتری واردشده را خالی می‌کند."
+
+#: includes/abilities.php:78
+msgid "My addresses"
+msgstr "آدرس‌های من"
+
+#: includes/abilities.php:79
+msgid "The signed-in customer's own saved addresses."
+msgstr "آدرس‌های ذخیره‌شده‌ی خود مشتری واردشده."
+
+#: includes/abilities.php:84
+msgid "Save an address"
+msgstr "ذخیره‌ی آدرس"
+
+#: includes/abilities.php:85
+msgid "Saves a delivery address for the signed-in customer."
+msgstr "یک آدرس تحویل برای مشتری واردشده ذخیره می‌کند."
+
+#: includes/abilities.php:99
+msgid "Start my checkout"
+msgstr "شروع خرید من"
+
+#: includes/abilities.php:100
+msgid "Makes an order from the signed-in customer's own cart, for one of their saved addresses, and gives the page to pay on. Nothing is paid here."
+msgstr "از سبد خود مشتری واردشده برای یکی از آدرس‌های ذخیره‌شده‌اش سفارش می‌سازد و صفحه‌ی پرداخت را می‌دهد. این‌جا پولی پرداخت نمی‌شود."
+
+#: includes/abilities.php:142
+msgid "Sefid store"
+msgstr "فروشگاه، از طرف سفید"
+
+#: includes/abilities.php:143
+msgid "The shop's catalogue and a customer's own orders, cart and addresses."
+msgstr "فهرست محصول‌های فروشگاه، و سفارش‌ها، سبد و آدرس‌های خود مشتری."
+
+#: includes/commerce-profile.php:153
+msgid "Pay"
+msgstr "پرداخت"
+
+#: includes/guest-cart.php:96
+msgid "This cart is over. Please choose the products again."
+msgstr "وقت این سبد تمام شده. لطفا محصول‌ها را دوباره انتخاب کن."
+
+#: includes/kit.php:251
+msgid "Sefid Europe"
+msgstr "سفید اروپا"
+
+#: includes/kit.php:251
+msgid "Sefid Iran"
+msgstr "سفید ایران"
+
+#. translators: %s: order number
+#: includes/kit.php:368
+#, php-format
+msgid "Payment for order %s went through. Your order is being prepared; ask me anything here."
+msgstr "پرداخت سفارش %s انجام شد ✅ سفارشت در حال آماده‌سازی است. هر سوالی داشتی همین‌جا بپرس."
+
+#. translators: %s: order number
+#: includes/kit.php:378
+#, php-format
+msgid "Payment for order %s did not go through. Shall I help you try again?"
+msgstr "پرداخت سفارش %s انجام نشد. می‌خواهی کمکت کنم دوباره امتحان کنیم؟"
+
+#. translators: %s: order number
+#: includes/kit.php:387
+#, php-format
+msgid "Order %s is placed and waiting for payment. If you get stuck, just ask here."
+msgstr "سفارش %s ثبت شد و منتظر پرداخت است. اگر جایی گیر کردی همین‌جا بپرس."
+
+#. translators: %s: order number
+#: includes/kit.php:402
+#, php-format
+msgid "Order %s is paid and being prepared."
+msgstr "سفارش %s پرداخت شد و در حال آماده‌سازی است."
+
+#. translators: %s: order number
+#: includes/kit.php:404
+#, php-format
+msgid "Order %s is complete and on its way to you."
+msgstr "سفارش %s تکمیل شد و برایت فرستاده شد."
+
+#. translators: %s: order number
+#: includes/kit.php:406
+#, php-format
+msgid "Payment for order %s did not go through."
+msgstr "پرداخت سفارش %s انجام نشد."
+
+#. translators: %s: order number
+#: includes/kit.php:408
+#, php-format
+msgid "Order %s was cancelled."
+msgstr "سفارش %s لغو شد."
+
+#. translators: %s: order number
+#: includes/kit.php:410
+#, php-format
+msgid "Order %s has been refunded."
+msgstr "مبلغ سفارش %s برگشت داده شد."
+
+#. translators: 1: order number, 2: the note text
+#: includes/kit.php:762
+#, php-format
+msgid "About order %1$s: %2$s"
+msgstr "درباره‌ی سفارش %1$s: %2$s"
+
+#: includes/kit.php:1207 includes/kit.php:1343
+msgid "Sefid"
+msgstr "سفید"
+
+#: includes/kit.php:1277
+msgid "Your server could not reach Sefid. This is not about your keys; it usually means your host blocks outgoing connections. Ask your host to allow outbound HTTPS to sefid.dev and eu.sefid.dev."
+msgstr "سرور سایتت نتوانست به سفید وصل شود. این مشکل از کلیدها نیست؛ معمولا یعنی هاست، ارتباط خروجی را بسته است. از پشتیبانی هاست بخواه ارتباط خروجی HTTPS به sefid.dev و eu.sefid.dev را باز کند."
+
+#: includes/kit.php:1280
+msgid "Sefid does not know this site yet. In your Sefid panel, check that the address of the site is the address of this one, and copy both keys again from there."
+msgstr "سفید هنوز این سایت را نمی‌شناسد. در پنل سفید نگاه کن نشانی سایت همین نشانی باشد و هر دو کلید را دوباره از همان‌جا کپی کن."
+
+#: includes/kit.php:1283
+msgid "Sefid replied unexpectedly. Try again shortly; if it keeps happening, contact the Sefid team."
+msgstr "سفید پاسخ غیرمنتظره داد. کمی بعد دوباره تلاش کن؛ اگر ادامه داشت با تیم سفید تماس بگیر."
+
+#: includes/kit.php:1285
+msgid "Could not reach Sefid. Try again shortly."
+msgstr "اتصال به سفید برقرار نشد. کمی بعد دوباره تلاش کن."
+
+#: includes/kit.php:1300
+msgid "Where the assistant reads your products from"
+msgstr "چت‌بات محصولات شما را از کجا بخواند"
+
+#: includes/kit.php:1304
+msgid "Synced with Sefid (recommended)"
+msgstr "همگام با سفید (پیشنهادی)"
+
+#: includes/kit.php:1305
+msgid "What your product pages show (name, description, price, stock, photo, categories, attributes and public custom fields) is kept in Sefid, and every change you make here reaches Sefid by itself. Chat answers are fast."
+msgstr "همان چیزی که صفحه‌ی محصول نشان می‌دهد (نام، توضیح، قیمت، موجودی، عکس، دسته‌ها، ویژگی‌ها و فیلدهای دلخواه عمومی) در سفید نگه داشته می‌شود و هر تغییری که این‌جا بدهی، خودش به سفید می‌رسد. جواب چت سریع است."
+
+#: includes/kit.php:1311
+msgid "Asked live from this site"
+msgstr "با درخواست زنده از همین سایت"
+
+#: includes/kit.php:1312
+msgid "No product is kept in Sefid; each time a customer looks for one, Sefid asks this site. Chat answers then depend on how fast your site responds, and may take 5 to 10 seconds longer."
+msgstr "محصولی در سفید نگه داشته نمی‌شود؛ هر بار که مشتری دنبال محصولی بگردد، سفید از همین سایت می‌پرسد. در این حالت جواب دادن چت به سرعت پاسخ‌گویی سایت شما بستگی دارد و ممکن است ۵ تا ۱۰ ثانیه به زمان جواب اضافه شود."
+
+#: includes/kit.php:1344
+msgid "Your AI assistant on this site: it answers visitors, finds your products, and follows up on orders."
+msgstr "دستیار هوش مصنوعی تو روی این سایت: به بازدیدکننده‌ها جواب می‌دهد، محصولاتت را پیدا می‌کند و سفارش‌ها را پیگیری می‌کند."
+
+#: includes/kit.php:1351
+msgid "Connected"
+msgstr "متصل است"
+
+#: includes/kit.php:1362
+msgid "The first catalogue sync is running in the background. You can leave this page."
+msgstr "سینک اولیه‌ی محصولات در پس‌زمینه در حال انجام است. می‌توانی این صفحه را ببندی."
+
+#. translators: %s: number of products
+#: includes/kit.php:1365
+#, php-format
+msgid "%s products are ready for the assistant to search."
+msgstr "%s محصول آماده‌ی جست‌وجوی دستیار است."
+
+#: includes/kit.php:1367
+msgid "Everything is set up. Your products will appear here once they sync."
+msgstr "همه‌چیز آماده است. به‌محض سینک شدن، محصولاتت این‌جا دیده می‌شوند."
+
+#. translators: %s: number of products waiting
+#: includes/kit.php:1372
+#, php-format
+msgid "%s product is waiting to be re-sent and will retry on its own."
+msgid_plural "%s products are waiting to be re-sent and will retry on their own."
+msgstr[0] "%s محصول منتظر ارسال دوباره است و خودش دوباره تلاش می‌کند."
+msgstr[1] "%s محصول منتظر ارسال دوباره است و خودش دوباره تلاش می‌کند."
+
+#: includes/kit.php:1383
+msgid "Not connected"
+msgstr "متصل نیست"
+
+#: includes/kit.php:1391
+msgid "One step left"
+msgstr "یک قدم مانده"
+
+#: includes/kit.php:1393
+msgid "Paste the two keys from your Sefid panel below and press Save. That is all."
+msgstr "دو کلید را از پنل سفید کپی کن، این پایین بگذار و ذخیره را بزن. همین."
+
+#: includes/kit.php:1395
+msgid "No account yet?"
+msgstr "هنوز حساب نداری؟"
+
+#: includes/kit.php:1396
+msgid "Make one at Sefid"
+msgstr "در سفید یکی بساز"
+
+#: includes/kit.php:1405
+msgid "Connection"
+msgstr "اتصال"
+
+#: includes/kit.php:1406
+msgid "Both keys are in your Sefid panel, under Install."
+msgstr "هر دو کلید در پنل سفید، بخش نصب هستند."
+
+#: includes/kit.php:1409
+msgid "Public key"
+msgstr "کلید عمومی"
+
+#: includes/kit.php:1415
+msgid "Secret key"
+msgstr "کلید امن"
+
+#: includes/kit.php:1418
+msgid "Saved. Leave it empty to keep it; it stays on your server and is never shown again."
+msgstr "ذخیره شده. خالی بگذاری، همان می‌ماند؛ فقط روی سرور خودت است و دیگر جایی نشان داده نمی‌شود."
+
+#: includes/kit.php:1418
+msgid "This one stays on your server and is never shown again."
+msgstr "این یکی فقط روی سرور خودت می‌ماند و دیگر جایی نشان داده نمی‌شود."
+
+#: includes/kit.php:1423
+msgid "What the assistant does here"
+msgstr "دستیار این‌جا چه کارهایی می‌کند"
+
+#: includes/kit.php:1426
+msgid "Show the chat on my site"
+msgstr "چت را روی سایتم نشان بده"
+
+#: includes/kit.php:1427
+msgid "A small chat button in the corner of every page."
+msgstr "یک دکمه‌ی کوچک چت در گوشه‌ی همه‌ی صفحه‌ها."
+
+#: includes/kit.php:1431
+msgid "Let my store message customers in the chat"
+msgstr "بگذار فروشگاهم در چت به مشتری پیام بدهد"
+
+#: includes/kit.php:1432
+msgid "For a customer who is signed in and on the site: news of their order, and the messages your store sends. Sefid gets the message and the customer's phone number and e-mail address."
+msgstr "برای مشتری‌ای که وارد شده و در سایت است: خبر سفارشش و پیام‌هایی که فروشگاه می‌فرستد. متن پیام و شماره و ایمیل مشتری به سفید می‌رسد."
+
+#: includes/kit.php:1434
+msgid "Send order notes to the customer as well"
+msgstr "یادداشت‌های سفارش را هم برای مشتری بفرست"
+
+#: includes/kit.php:1435
+msgid "Your \"note to customer\" on an order also appears in their chat, so its text goes to Sefid."
+msgstr "«یادداشت برای مشتری» روی سفارش، در چت او هم می‌آید؛ پس متنش به سفید می‌رسد."
+
+#: includes/kit.php:1437
+msgid "Keep the status of orders in Sefid"
+msgstr "وضعیت سفارش‌ها در سفید هم باشد"
+
+#: includes/kit.php:1438
+msgid "Each time an order changes its status, Sefid gets its number, status, total, tracking code, items and the billing phone number, so the chat can say where it is."
+msgstr "هر بار که وضعیت سفارشی عوض شود، شماره، وضعیت، مبلغ، کد رهگیری، کالاها و شماره‌ی تماس آن به سفید می‌رسد تا چت بگوید سفارش کجاست."
+
+#: includes/kit.php:1439
+msgid "Your Sefid account does not have this yet, so nothing is sent: ask the Sefid team for it."
+msgstr "حساب سفید شما هنوز این بخش را ندارد و چیزی فرستاده نمی‌شود؛ از تیم سفید بخواهید."
+
+#: includes/kit.php:1441
+msgid "Know a customer by the mobile number they confirm in the chat"
+msgstr "مشتری با شماره‌ی موبایلی که در چت تایید می‌کند شناخته شود"
+
+#: includes/kit.php:1442
+msgid "Sefid sends that number a code. The one account of your store with it as its billing phone is then theirs in the chat: its orders, cart and addresses. Off, a customer signs in to your store first."
+msgstr "سفید به آن شماره کد می‌فرستد. بعد، تنها حسابی از فروشگاه که همین شماره را دارد در چت برای او باز می‌شود: سفارش‌ها، سبد و نشانی‌هایش. اگر خاموش باشد، مشتری اول وارد فروشگاه می‌شود."
+
+#: includes/kit.php:1446
+msgid "Save"
+msgstr "ذخیره"
+
+#: includes/kit.php:1450
+msgid "For developers"
+msgstr "برای توسعه‌دهنده‌ها"
+
+#: includes/kit.php:1451
+msgid "Send a notice to a customer from your own theme or plugin:"
+msgstr "فرستادن اعلان به مشتری از قالب یا افزونه‌ی خودت:"
+
+#: includes/kit.php:1453
+msgid "In place of the user id you may pass a phone number or an email address. The notice is only visible to that customer while they are signed in."
+msgstr "به‌جای شناسه‌ی کاربر می‌توانی شماره موبایل یا ایمیل هم بدهی. اعلان فقط برای همان مشتری و وقتی وارد شده دیده می‌شود."
+
+#. translators: %s: product name
+#: includes/own-tools.php:93
+#, php-format
+msgid "%s is back in stock"
+msgstr "%s دوباره موجود شد"
+
+#. translators: %s: the customer's reason
+#: includes/own-tools.php:108
+#, php-format
+msgid "The customer asked for a refund through an AI agent: %s"
+msgstr "مشتری از راه یک ایجنت هوش مصنوعی درخواست برگشت پول داد: %s"
+
+#. translators: %s: the subject the customer gave
+#: includes/own-tools.php:128
+#, php-format
+msgid "A request through an AI agent: %s"
+msgstr "درخواستی از راه یک ایجنت هوش مصنوعی: %s"
+
+#: includes/own-tools.php:137
+msgid "This store uses Sefid, an AI assistant service. The chat is loaded from Sefid, so, as with any file on the web, Sefid sees the IP address and the browser of a visitor whose page shows it. When a visitor writes in the chat, Sefid receives their messages and, if they are signed in, their user ID, name, mobile number and e-mail, so it can answer about their own orders. If the store uses order tracking in the chat, the number, status, items, total and phone number of an order are sent to Sefid when its status changes. An AI agent the customer uses can see their orders, cart and saved addresses here only after they signed in to it, and places an order only after they said yes."
+msgstr "این فروشگاه از سفید، یک سرویس دستیار هوش مصنوعی، استفاده می‌کند. چت از سفید باز می‌شود؛ پس مثل هر فایل دیگری در وب، سفید نشانی IP و مرورگر بازدیدکننده‌ای را که صفحه‌اش چت دارد می‌بیند. وقتی بازدیدکننده در چت می‌نویسد، پیام‌هایش به سفید می‌رسد و اگر وارد حسابش باشد، شناسه‌ی کاربری، نام، شماره‌ی موبایل و ایمیلش هم، تا درباره‌ی سفارش‌های خودش جواب بگیرد. اگر فروشگاه پیگیری سفارش در چت را داشته باشد، با عوض شدن وضعیت هر سفارش، شماره، وضعیت، اقلام، مبلغ کل و شماره‌ی تلفن آن سفارش به سفید فرستاده می‌شود. ایجنتی که مشتری با آن کار می‌کند فقط بعد از ورود او سفارش‌ها، سبد و آدرس‌های ذخیره‌شده‌اش را در این فروشگاه می‌بیند و فقط بعد از بله‌ی او سفارش ثبت می‌کند."
+
+#: includes/own-tools.php:165
+msgid "Back-in-stock e-mails"
+msgstr "ایمیل‌های موجود شدن کالا"
+
+#: includes/own-tools.php:165
+msgid "Product"
+msgstr "محصول"
+
+#: includes/own-tools.php:169
+msgid "Addresses added in the chat"
+msgstr "آدرس‌هایی که در چت ثبت شده"
+
+#: includes/own-tools.php:172
+msgid "Coupon codes on the cart"
+msgstr "کدهای تخفیف روی سبد"
+
+#: includes/own-tools.php:172
+msgid "Codes"
+msgstr "کدها"
+
+#: includes/own-tools.php:174
+msgid "AI agents the customer cut off"
+msgstr "ایجنت‌هایی که مشتری دسترسی‌شان را بست"
+
+#: includes/own-tools.php:174
+msgid "Dates"
+msgstr "تاریخ‌ها"
+
+#: includes/own-tools.php:193
+msgid "The list of AI agents this customer cut off is kept with the account, so they stay cut off."
+msgstr "فهرست ایجنت‌هایی که این مشتری دسترسی‌شان را بسته کنار حسابش می‌ماند تا بسته بمانند."
+
+#: includes/panel-copy.php:72
+msgid "Sefid:"
+msgstr "سفید:"
+
+#. translators: %s: the site address this copy was made for
+#: includes/panel-copy.php:75
+#, php-format
+msgid "This copy was made for %s, so it stays off here. Download the one for this address from your Sefid panel."
+msgstr "این نسخه برای %s ساخته شده، پس این‌جا خاموش می‌ماند. نسخه‌ی همین نشانی را از پنل سفید دانلود کن."
+
+#: includes/store.php:315
+msgid "Shipping address"
+msgstr "آدرس ارسال"
+
+#: includes/store.php:316
+msgid "Billing address"
+msgstr "آدرس صورت‌حساب"
+
+#: includes/store.php:331
+msgid "Address from the chat"
+msgstr "آدرس ثبت‌شده در چت"
+
+#: includes/updater.php:81
+msgid "The Sefid AI assistant for WooCommerce — chat, product sync and order tracking."
+msgstr "دستیار هوش مصنوعی سفید برای ووکامرس — چت، سینک محصولات و پیگیری سفارش."

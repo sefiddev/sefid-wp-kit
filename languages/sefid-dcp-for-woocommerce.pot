@@ -1,0 +1,496 @@
+# Copyright (C) 2026 sefid.dev
+# This file is distributed under the GPLv2 or later.
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: Sefid DCP for WooCommerce 3.14.0\n"
+"Report-Msgid-Bugs-To: https://github.com/sefiddev/sefid-wp-kit/issues\n"
+"POT-Creation-Date: 2026-12-29 11:20+0330\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
+
+#: sefid-kit.php:35
+msgid ""
+"The copy of this plugin from your Sefid panel is switched on too, and that "
+"one is running. Keep one of them and switch the other off."
+msgstr ""
+
+#: includes/abilities.php:23
+msgid "Search the shop's products"
+msgstr ""
+
+#: includes/abilities.php:24
+msgid "Finds published products by a word or a name, with price and stock."
+msgstr ""
+
+#: includes/abilities.php:32
+msgid "Read one product"
+msgstr ""
+
+#: includes/abilities.php:33
+msgid "One product by its id, with price and stock."
+msgstr ""
+
+#: includes/abilities.php:40
+msgid "My orders"
+msgstr ""
+
+#: includes/abilities.php:41
+msgid "The signed-in customer's own latest orders and their status."
+msgstr ""
+
+#: includes/abilities.php:48
+msgid "My cart"
+msgstr ""
+
+#: includes/abilities.php:49
+msgid "What is in the signed-in customer's own cart."
+msgstr ""
+
+#: includes/abilities.php:54
+msgid "Add to my cart"
+msgstr ""
+
+#: includes/abilities.php:55
+msgid "Puts a product in the signed-in customer's own cart."
+msgstr ""
+
+#: includes/abilities.php:64
+msgid "Remove from my cart"
+msgstr ""
+
+#: includes/abilities.php:65
+msgid "Takes one line out of the signed-in customer's own cart."
+msgstr ""
+
+#: includes/abilities.php:72
+msgid "Empty my cart"
+msgstr ""
+
+#: includes/abilities.php:73
+msgid "Empties the signed-in customer's own cart."
+msgstr ""
+
+#: includes/abilities.php:78
+msgid "My addresses"
+msgstr ""
+
+#: includes/abilities.php:79
+msgid "The signed-in customer's own saved addresses."
+msgstr ""
+
+#: includes/abilities.php:84
+msgid "Save an address"
+msgstr ""
+
+#: includes/abilities.php:85
+msgid "Saves a delivery address for the signed-in customer."
+msgstr ""
+
+#: includes/abilities.php:99
+msgid "Start my checkout"
+msgstr ""
+
+#: includes/abilities.php:100
+msgid ""
+"Makes an order from the signed-in customer's own cart, for one of their "
+"saved addresses, and gives the page to pay on. Nothing is paid here."
+msgstr ""
+
+#: includes/abilities.php:142
+msgid "Sefid store"
+msgstr ""
+
+#: includes/abilities.php:143
+msgid "The shop's catalogue and a customer's own orders, cart and addresses."
+msgstr ""
+
+#: includes/commerce-profile.php:153
+msgid "Pay"
+msgstr ""
+
+#: includes/guest-cart.php:96
+msgid "This cart is over. Please choose the products again."
+msgstr ""
+
+#: includes/kit.php:251
+msgid "Sefid Europe"
+msgstr ""
+
+#: includes/kit.php:251
+msgid "Sefid Iran"
+msgstr ""
+
+#. translators: %s: order number
+#: includes/kit.php:368
+#, php-format
+msgid ""
+"Payment for order %s went through. Your order is being prepared; ask me "
+"anything here."
+msgstr ""
+
+#. translators: %s: order number
+#: includes/kit.php:378
+#, php-format
+msgid "Payment for order %s did not go through. Shall I help you try again?"
+msgstr ""
+
+#. translators: %s: order number
+#: includes/kit.php:387
+#, php-format
+msgid ""
+"Order %s is placed and waiting for payment. If you get stuck, just ask here."
+msgstr ""
+
+#. translators: %s: order number
+#: includes/kit.php:402
+#, php-format
+msgid "Order %s is paid and being prepared."
+msgstr ""
+
+#. translators: %s: order number
+#: includes/kit.php:404
+#, php-format
+msgid "Order %s is complete and on its way to you."
+msgstr ""
+
+#. translators: %s: order number
+#: includes/kit.php:406
+#, php-format
+msgid "Payment for order %s did not go through."
+msgstr ""
+
+#. translators: %s: order number
+#: includes/kit.php:408
+#, php-format
+msgid "Order %s was cancelled."
+msgstr ""
+
+#. translators: %s: order number
+#: includes/kit.php:410
+#, php-format
+msgid "Order %s has been refunded."
+msgstr ""
+
+#. translators: 1: order number, 2: the note text
+#: includes/kit.php:762
+#, php-format
+msgid "About order %1$s: %2$s"
+msgstr ""
+
+#: includes/kit.php:1207 includes/kit.php:1343
+msgid "Sefid"
+msgstr ""
+
+#: includes/kit.php:1277
+msgid ""
+"Your server could not reach Sefid. This is not about your keys; it usually "
+"means your host blocks outgoing connections. Ask your host to allow outbound "
+"HTTPS to sefid.dev and eu.sefid.dev."
+msgstr ""
+
+#: includes/kit.php:1280
+msgid ""
+"Sefid does not know this site yet. In your Sefid panel, check that the "
+"address of the site is the address of this one, and copy both keys again "
+"from there."
+msgstr ""
+
+#: includes/kit.php:1283
+msgid ""
+"Sefid replied unexpectedly. Try again shortly; if it keeps happening, "
+"contact the Sefid team."
+msgstr ""
+
+#: includes/kit.php:1285
+msgid "Could not reach Sefid. Try again shortly."
+msgstr ""
+
+#: includes/kit.php:1300
+msgid "Where the assistant reads your products from"
+msgstr ""
+
+#: includes/kit.php:1304
+msgid "Synced with Sefid (recommended)"
+msgstr ""
+
+#: includes/kit.php:1305
+msgid ""
+"What your product pages show (name, description, price, stock, photo, "
+"categories, attributes and public custom fields) is kept in Sefid, and every "
+"change you make here reaches Sefid by itself. Chat answers are fast."
+msgstr ""
+
+#: includes/kit.php:1311
+msgid "Asked live from this site"
+msgstr ""
+
+#: includes/kit.php:1312
+msgid ""
+"No product is kept in Sefid; each time a customer looks for one, Sefid asks "
+"this site. Chat answers then depend on how fast your site responds, and may "
+"take 5 to 10 seconds longer."
+msgstr ""
+
+#: includes/kit.php:1344
+msgid ""
+"Your AI assistant on this site: it answers visitors, finds your products, "
+"and follows up on orders."
+msgstr ""
+
+#: includes/kit.php:1351
+msgid "Connected"
+msgstr ""
+
+#: includes/kit.php:1362
+msgid ""
+"The first catalogue sync is running in the background. You can leave this "
+"page."
+msgstr ""
+
+#. translators: %s: number of products
+#: includes/kit.php:1365
+#, php-format
+msgid "%s products are ready for the assistant to search."
+msgstr ""
+
+#: includes/kit.php:1367
+msgid "Everything is set up. Your products will appear here once they sync."
+msgstr ""
+
+#. translators: %s: number of products waiting
+#: includes/kit.php:1372
+#, php-format
+msgid "%s product is waiting to be re-sent and will retry on its own."
+msgid_plural ""
+"%s products are waiting to be re-sent and will retry on their own."
+msgstr[0] ""
+msgstr[1] ""
+
+#: includes/kit.php:1383
+msgid "Not connected"
+msgstr ""
+
+#: includes/kit.php:1391
+msgid "One step left"
+msgstr ""
+
+#: includes/kit.php:1393
+msgid ""
+"Paste the two keys from your Sefid panel below and press Save. That is all."
+msgstr ""
+
+#: includes/kit.php:1395
+msgid "No account yet?"
+msgstr ""
+
+#: includes/kit.php:1396
+msgid "Make one at Sefid"
+msgstr ""
+
+#: includes/kit.php:1405
+msgid "Connection"
+msgstr ""
+
+#: includes/kit.php:1406
+msgid "Both keys are in your Sefid panel, under Install."
+msgstr ""
+
+#: includes/kit.php:1409
+msgid "Public key"
+msgstr ""
+
+#: includes/kit.php:1415
+msgid "Secret key"
+msgstr ""
+
+#: includes/kit.php:1418
+msgid ""
+"Saved. Leave it empty to keep it; it stays on your server and is never shown "
+"again."
+msgstr ""
+
+#: includes/kit.php:1418
+msgid "This one stays on your server and is never shown again."
+msgstr ""
+
+#: includes/kit.php:1423
+msgid "What the assistant does here"
+msgstr ""
+
+#: includes/kit.php:1426
+msgid "Show the chat on my site"
+msgstr ""
+
+#: includes/kit.php:1427
+msgid "A small chat button in the corner of every page."
+msgstr ""
+
+#: includes/kit.php:1431
+msgid "Let my store message customers in the chat"
+msgstr ""
+
+#: includes/kit.php:1432
+msgid ""
+"For a customer who is signed in and on the site: news of their order, and "
+"the messages your store sends. Sefid gets the message and the customer's "
+"phone number and e-mail address."
+msgstr ""
+
+#: includes/kit.php:1434
+msgid "Send order notes to the customer as well"
+msgstr ""
+
+#: includes/kit.php:1435
+msgid ""
+"Your \"note to customer\" on an order also appears in their chat, so its "
+"text goes to Sefid."
+msgstr ""
+
+#: includes/kit.php:1437
+msgid "Keep the status of orders in Sefid"
+msgstr ""
+
+#: includes/kit.php:1438
+msgid ""
+"Each time an order changes its status, Sefid gets its number, status, total, "
+"tracking code, items and the billing phone number, so the chat can say where "
+"it is."
+msgstr ""
+
+#: includes/kit.php:1439
+msgid ""
+"Your Sefid account does not have this yet, so nothing is sent: ask the Sefid "
+"team for it."
+msgstr ""
+
+#: includes/kit.php:1441
+msgid "Know a customer by the mobile number they confirm in the chat"
+msgstr ""
+
+#: includes/kit.php:1442
+msgid ""
+"Sefid sends that number a code. The one account of your store with it as its "
+"billing phone is then theirs in the chat: its orders, cart and addresses. "
+"Off, a customer signs in to your store first."
+msgstr ""
+
+#: includes/kit.php:1446
+msgid "Save"
+msgstr ""
+
+#: includes/kit.php:1450
+msgid "For developers"
+msgstr ""
+
+#: includes/kit.php:1451
+msgid "Send a notice to a customer from your own theme or plugin:"
+msgstr ""
+
+#: includes/kit.php:1453
+msgid ""
+"In place of the user id you may pass a phone number or an email address. The "
+"notice is only visible to that customer while they are signed in."
+msgstr ""
+
+#. translators: %s: product name
+#: includes/own-tools.php:93
+#, php-format
+msgid "%s is back in stock"
+msgstr ""
+
+#. translators: %s: the customer's reason
+#: includes/own-tools.php:108
+#, php-format
+msgid "The customer asked for a refund through an AI agent: %s"
+msgstr ""
+
+#. translators: %s: the subject the customer gave
+#: includes/own-tools.php:128
+#, php-format
+msgid "A request through an AI agent: %s"
+msgstr ""
+
+#: includes/own-tools.php:137
+msgid ""
+"This store uses Sefid, an AI assistant service. The chat is loaded from "
+"Sefid, so, as with any file on the web, Sefid sees the IP address and the "
+"browser of a visitor whose page shows it. When a visitor writes in the chat, "
+"Sefid receives their messages and, if they are signed in, their user ID, "
+"name, mobile number and e-mail, so it can answer about their own orders. If "
+"the store uses order tracking in the chat, the number, status, items, total "
+"and phone number of an order are sent to Sefid when its status changes. An "
+"AI agent the customer uses can see their orders, cart and saved addresses "
+"here only after they signed in to it, and places an order only after they "
+"said yes."
+msgstr ""
+
+#: includes/own-tools.php:165
+msgid "Back-in-stock e-mails"
+msgstr ""
+
+#: includes/own-tools.php:165
+msgid "Product"
+msgstr ""
+
+#: includes/own-tools.php:169
+msgid "Addresses added in the chat"
+msgstr ""
+
+#: includes/own-tools.php:172
+msgid "Coupon codes on the cart"
+msgstr ""
+
+#: includes/own-tools.php:172
+msgid "Codes"
+msgstr ""
+
+#: includes/own-tools.php:174
+msgid "AI agents the customer cut off"
+msgstr ""
+
+#: includes/own-tools.php:174
+msgid "Dates"
+msgstr ""
+
+#: includes/own-tools.php:193
+msgid ""
+"The list of AI agents this customer cut off is kept with the account, so "
+"they stay cut off."
+msgstr ""
+
+#: includes/panel-copy.php:72
+msgid "Sefid:"
+msgstr ""
+
+#. translators: %s: the site address this copy was made for
+#: includes/panel-copy.php:75
+#, php-format
+msgid ""
+"This copy was made for %s, so it stays off here. Download the one for this "
+"address from your Sefid panel."
+msgstr ""
+
+#: includes/store.php:315
+msgid "Shipping address"
+msgstr ""
+
+#: includes/store.php:316
+msgid "Billing address"
+msgstr ""
+
+#: includes/store.php:331
+msgid "Address from the chat"
+msgstr ""
+
+#: includes/updater.php:81
+msgid ""
+"The Sefid AI assistant for WooCommerce — chat, product sync and order "
+"tracking."
+msgstr ""

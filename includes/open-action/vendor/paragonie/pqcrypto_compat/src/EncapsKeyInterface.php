@@ -1,0 +1,12 @@
+<?php
+declare(strict_types=1);
+namespace ParagonIE\PQCrypto;
+
+if (!defined('ABSPATH')) exit;
+
+interface EncapsKeyInterface
+{
+    public function bytes(): string;
+
+    public function encapsulate(): array;
+}

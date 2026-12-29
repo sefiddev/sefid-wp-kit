@@ -1,5 +1,4 @@
-/* Sefid WP Kit: the settings screen (enqueued on that screen only, sefid_admin_assets). */
-/* Sefid's look, inside the WordPress admin: calm, roomy, one decision per line. */
+/* Sefid's settings screen, and only that screen (sefid_admin_assets) */
 .sefid-wrap { max-width: 720px; }
 .sefid-title { font-size: 26px; font-weight: 700; margin: 18px 0 4px; }
 .sefid-sub { font-size: 14px; color: #50575e; margin: 0 0 20px; max-width: 60ch; line-height: 1.7; }
@@ -34,6 +33,9 @@
 .sefid-switch input:checked + .sefid-switch-track .sefid-switch-dot { transform: translateX(18px); }
 body.rtl .sefid-switch input:checked + .sefid-switch-track .sefid-switch-dot { transform: translateX(-18px); }
 .sefid-switch input:focus-visible + .sefid-switch-track { box-shadow: 0 0 0 3px rgba(34,113,177,.35); }
+.sefid-source legend { padding: 0; }
+.sefid-choice { display: flex; align-items: flex-start; gap: 12px; margin-top: 12px; cursor: pointer; }
+.sefid-choice input[type="radio"] { flex: 0 0 auto; margin: 2px 0 0; }
 .sefid-row-text strong { display: block; font-size: 14px; font-weight: 600; }
 .sefid-row-text em { display: block; font-style: normal; font-size: 13px; color: #646970;
     margin-top: 3px; line-height: 1.6; }

@@ -1,7 +1,6 @@
 <?php
 /**
- * 3.10.0 (Team Sefid decision 0256, DCP §9.3): what UCP and ACP do well, from WooCommerce's own data. Delivery
- * options for the cart and an address, a quote signed by the shop that an order is placed by only while its terms
+ * Buying over DCP (§9.3), from WooCommerce's own data: delivery options for the cart and an address, a quote signed by the shop that an order is placed by only while its terms
  * hold, totals as typed lines, and orders that say where the parcel is and what was refunded.
  *
  * Money in these fields is an integer in the currency's smallest unit (wc_get_price_decimals()), never a float.
@@ -39,10 +38,7 @@ function sefid_dcp_address($uid, $id) {
 function sefid_dcp_package($uid, $addr) {
     $contents = array();
     $cost = 0;
-    foreach (sefid_cart_read($uid) as $key => $line) {
-        $prod = wc_get_product(!empty($line['variation_id']) ? $line['variation_id'] : $line['product_id']);
-        if (!$prod) continue;
-        $qty = max(1, intval($line['quantity']));
+    foreach (sefid_cart_products(sefid_cart_read($uid)) as $key => list($prod, $qty, $line)) {
         $sum = (float) $prod->get_price() * $qty;
         $cost += $sum;
         if (!$prod->needs_shipping()) continue;
@@ -56,7 +52,8 @@ function sefid_dcp_package($uid, $addr) {
 /**
  * The rates WooCommerce gives a package: id => WC_Shipping_Rate. Asked of the matching zone's methods directly:
  * WooCommerce's own calculate_shipping_for_package needs a browser session (WC()->session is null in a REST call, and
- * making one would write a session row on every request).
+ * making one would write a session row on every request). The shop's own changes to its rates still count
+ * (woocommerce_package_rates: «when delivery is free, show only that»), unless they too need the session.
  */
 function sefid_dcp_rates($package) {
     if (!class_exists('WC_Shipping_Zones') || !$package['contents']) return array();
@@ -65,12 +62,18 @@ function sefid_dcp_rates($package) {
     foreach ($zone->get_shipping_methods(true) as $method) {
         foreach ((array) $method->get_rates_for_package($package) as $id => $rate) $rates[$id] = $rate;
     }
-    return $rates;
+    try {
+        // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce's own filter, given what WooCommerce gives it
+        return (array) apply_filters('woocommerce_package_rates', $rates, $package);
+    } catch (\Throwable $e) {
+        return $rates;
+    }
 }
 
 /** delivery.options (DCP §9.3, delivery-options@1): each rate WooCommerce has for this cart and address. */
 function sefid_store_delivery_options($request) {
-    $uid = sefid_store_user($request);
+    if (!function_exists('wc_get_product')) return sefid_store_no('woocommerce_inactive');
+    $uid = sefid_store_user();
     if (!$uid) return sefid_store_no('not_signed_in');
     $p = sefid_store_body($request);
     $addr = sefid_dcp_address($uid, $p['addressId'] ?? '');
@@ -83,7 +86,7 @@ function sefid_store_delivery_options($request) {
                 'totals' => array(array('type' => 'delivery', 'amount' => sefid_dcp_int($rate->get_cost()))));
         }
     } catch (\Throwable $e) {
-        error_log('sefid-kit delivery.options: ' . $e->getMessage()); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- the shop's own log
+        wc_get_logger()->warning('delivery.options: ' . $e->getMessage(), array('source' => 'sefid'));
         return sefid_store_no('delivery_unavailable');
     }
     return sefid_store_ok(array('options' => $out, 'currency' => get_woocommerce_currency()));
@@ -165,13 +168,14 @@ function sefid_dcp_drop_drafts($uid) {
  * quote replaces it, and WooCommerce clears drafts older than a day.
  */
 function sefid_store_checkout_quote($request) {
-    $uid = sefid_store_user($request);
+    if (!function_exists('wc_create_order')) return sefid_store_no('woocommerce_inactive');
+    $uid = sefid_store_user();
     if (!$uid) return sefid_store_no('not_signed_in');
     $p = sefid_store_body($request);
     $addr = sefid_dcp_address($uid, $p['addressId'] ?? '');
     if (!$addr) return sefid_store_no('no_address');
     sefid_dcp_drop_drafts($uid);
-    $build = array('addressId' => $addr['id'], 'delivery' => isset($p['delivery']) ? (string) $p['delivery'] : '');
+    $build = array('addressId' => $addr['id'], 'delivery' => isset($p['delivery']) ? sefid_word($p['delivery']) : '');
     if (isset($p['codes']) && is_array($p['codes'])) $build['codes'] = $p['codes'];
     $order = sefid_store_build_order($uid, $build, 'checkout-draft');
     if (is_string($order)) return sefid_store_no($order);
@@ -181,7 +185,7 @@ function sefid_store_checkout_quote($request) {
         $q = sefid_oa_server()->sealQuote($terms);
     } catch (\Throwable $e) {
         $order->delete(true);
-        error_log('sefid-kit checkout.quote: ' . $e->getMessage()); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- the shop's own log
+        wc_get_logger()->warning('checkout.quote: ' . $e->getMessage(), array('source' => 'sefid'));
         return sefid_store_no('quotes_unavailable');
     }
     $order->update_meta_data('_sefid_quote_id', $terms['id']);
@@ -192,9 +196,9 @@ function sefid_store_checkout_quote($request) {
 /** The cart as product => quantity, to compare with a quote's draft. */
 function sefid_dcp_cart_shape($uid) {
     $out = array();
-    foreach (sefid_cart_read($uid) as $line) {
+    foreach (sefid_cart_products(sefid_cart_read($uid)) as list(, $qty, $line)) {
         $k = (int) $line['product_id'] . ':' . (int) ($line['variation_id'] ?? 0);
-        $out[$k] = ($out[$k] ?? 0) + max(1, intval($line['quantity']));
+        $out[$k] = ($out[$k] ?? 0) + $qty;
     }
     ksort($out);
     return $out;
@@ -208,7 +212,8 @@ function sefid_dcp_cart_shape($uid) {
 function sefid_store_checkout_dcp($request) {
     $p = sefid_store_body($request);
     if (!isset($p['quote'])) return sefid_store_checkout($request);
-    $uid = sefid_store_user($request);
+    if (!function_exists('wc_get_order')) return sefid_store_no('woocommerce_inactive');
+    $uid = sefid_store_user();
     if (!$uid) return sefid_store_no('not_signed_in');
     $changed = function () { return sefid_store_ok(array('ok' => false, 'error' => 'totals_changed')); };
     $q = sefid_oa_server()->openQuote(is_array($p['quote']) ? $p['quote'] : json_decode(wp_json_encode($p['quote']), true));
@@ -221,7 +226,7 @@ function sefid_store_checkout_dcp($request) {
         $k = (int) $item->get_product_id() . ':' . (int) $item->get_variation_id();
         $want[$k] = ($want[$k] ?? 0) + (int) $item->get_quantity();
         $prod = $item->get_product();
-        if (!$prod || !$prod->is_purchasable() || !$prod->is_in_stock() || ($prod->managing_stock() && !$prod->backorders_allowed() && (int) $prod->get_stock_quantity() < (int) $item->get_quantity())) return sefid_store_no('out_of_stock');
+        if (!sefid_product_public($prod) || !$prod->is_purchasable() || !$prod->is_in_stock() || ($prod->managing_stock() && !$prod->backorders_allowed() && (int) $prod->get_stock_quantity() < (int) $item->get_quantity())) return sefid_store_no('out_of_stock');
     }
     ksort($want);
     if ($want !== sefid_dcp_cart_shape($uid)) return $changed();
@@ -238,8 +243,7 @@ function sefid_store_checkout_dcp($request) {
     sefid_dcp_order_marks($order, $p);
     $order->update_status('pending');
     $order->save();
-    sefid_cart_write($uid, array());
-    sefid_dcp_coupons_clear($uid);
+    sefid_cart_ordered($uid);
     return sefid_store_ok(sefid_store_placed($order, $p));
 }
 
@@ -289,10 +293,7 @@ function sefid_dcp_coupons($uid, $codes) {
     $out = array('codes' => array(), 'applied' => array(), 'refused' => array(), 'discount' => 0.0);
     if (!$codes) return $out;
     $items = array();
-    foreach (sefid_cart_read($uid) as $key => $line) {
-        $prod = wc_get_product(!empty($line['variation_id']) ? $line['variation_id'] : $line['product_id']);
-        if (!$prod) continue;
-        $qty = max(1, intval($line['quantity']));
+    foreach (sefid_cart_products(sefid_cart_read($uid)) as $key => list($prod, $qty, $line)) {
         $item = new stdClass();
         $item->key = $key;
         $item->object = $line;
@@ -348,27 +349,28 @@ function sefid_dcp_cart_coupons($uid, $view, $subtotal) {
     return $view;
 }
 
-/**
- * cart.coupons (DCP §9.3): the whole list of codes (a replacement; [] clears), checked by WooCommerce. A customer has
- * 20 tries an hour, so codes cannot be guessed through an agent.
- */
+/** Whether a customer may try $n more codes now: 20 an hour, on the cart, a quote and a checkout together, so codes cannot be guessed through an agent. */
+function sefid_dcp_coupon_try($uid, $n) {
+    $tries = 'sefid_dcp_coupon_tries_' . $uid;
+    $had = (int) get_transient($tries);
+    if ($had >= 20) return false;
+    set_transient($tries, $had + $n, HOUR_IN_SECONDS);
+    return true;
+}
+
+/** cart.coupons (DCP §9.3): the whole list of codes (a replacement; [] clears), checked by WooCommerce. */
 function sefid_store_cart_coupons($request) {
     if (!class_exists('WC_Discounts')) return sefid_store_no('woocommerce_inactive');
-    $uid = sefid_store_user($request);
+    $uid = sefid_store_user();
     if (!$uid) return sefid_store_no('not_signed_in');
     $p = sefid_store_body($request);
     $codes = array();
-    foreach ((isset($p['codes']) && is_array($p['codes'])) ? $p['codes'] : array() as $c) {
+    foreach ((isset($p['codes']) && is_array($p['codes'])) ? array_filter($p['codes'], 'is_scalar') : array() as $c) {
         $c = wc_format_coupon_code(sanitize_text_field((string) $c));
         if ($c !== '' && !in_array($c, $codes, true)) $codes[] = $c;
     }
     if (count($codes) > 10) return sefid_store_no('too_many_codes');
-    if ($codes) {
-        $tries = 'sefid_dcp_coupon_tries_' . $uid;
-        $n = (int) get_transient($tries);
-        if ($n >= 20) return sefid_store_no('too_many_tries');
-        set_transient($tries, $n + count($codes), HOUR_IN_SECONDS);
-    }
+    if ($codes && !sefid_dcp_coupon_try($uid, count($codes))) return sefid_store_no('too_many_tries');
     $r = sefid_dcp_coupons($uid, $codes);
     if ($r['codes']) update_user_meta($uid, '_sefid_cart_coupons', $r['codes']);
     else sefid_dcp_coupons_clear($uid);
@@ -397,10 +399,11 @@ function sefid_dcp_clear_reason($reason) {
  * WooCommerce's related products, substitute the same but only what is in stock (for a product that is not).
  */
 function sefid_store_products_related($request) {
+    if (!function_exists('wc_get_product')) return sefid_store_no('woocommerce_inactive');
     $p = sefid_store_body($request);
-    $prod = wc_get_product(absint(preg_replace('/^live:/', '', (string) ($p['id'] ?? ''))));
-    if (!$prod || $prod->get_status() !== 'publish') return sefid_store_no('not_found');
-    $rel = isset($p['relation']) ? (string) $p['relation'] : 'similar';
+    $prod = wc_get_product(absint(preg_replace('/^live:/', '', sefid_word($p['id'] ?? ''))));
+    if (!sefid_product_public($prod)) return sefid_store_no('not_found');
+    $rel = isset($p['relation']) ? sefid_word($p['relation']) : 'similar';
     $limit = min(10, max(1, isset($p['limit']) ? absint($p['limit']) : 5));
     if ($rel === 'goes_well_with') $ids = $prod->get_cross_sell_ids();
     elseif ($rel === 'similar' || $rel === 'substitute') $ids = array_merge($prod->get_upsell_ids(), wc_get_related_products($prod->get_id(), $limit * 3));
@@ -409,7 +412,7 @@ function sefid_store_products_related($request) {
     foreach (array_unique(array_map('intval', $ids)) as $id) {
         if ($id === $prod->get_id() || count($out) >= $limit) continue;
         $other = wc_get_product($id);
-        if (!$other || $other->get_status() !== 'publish' || ($rel === 'substitute' && !$other->is_in_stock())) continue;
+        if (!sefid_product_public($other) || ($rel === 'substitute' && !$other->is_in_stock())) continue;
         $out[] = sefid_store_product($other);
     }
     return sefid_store_ok(array('products' => $out, 'relation' => $rel));
